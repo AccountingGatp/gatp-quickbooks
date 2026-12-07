@@ -86,28 +86,29 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
     </div>;
   };
   const columnRow = (header: string) => {
-    const field = def.fields.find((f) => m.mapping[f.key] === header);
+    const fields = def.fields.filter((f) => m.mapping[f.key] === header);
     const values = sample(header);
-    const warning = field ? wrongType(field, values) : "";
     return <tr key={header} className="border-b border-rule-2 align-top last:border-0">
       <th scope="row" className="px-4 py-3 text-left">
         <div className="break-words text-[13.5px] font-semibold">{header}</div>
-        {values.length > 0 && <div className="mt-1 break-words text-[12px] font-normal text-ink-3">{values.join(" · ")}</div>}
+        <div className="mt-1 break-words text-[12px] font-normal text-ink-3">{values.join(" · ")}</div>
       </th>
-      <td className="px-4 py-3">
-        <select aria-label={`Map ${header}`} className={cx("field", field ? "border-green-line" : "")} disabled={disabled} value={field?.key || ""}
-          onChange={(e) => { edited.current = true; const key = e.target.value; setM((prev) => ({ ...prev, mapping: assignColumn(def, prev.mapping, header, key), fixed: { ...prev.fixed, ...(key ? { [key]: "" } : {}) } })); }}>
-          <option value="">— Ignore this column —</option>
-          {fieldGroups.map(({ label, fields }) => fields.length > 0 &&
-            <optgroup key={label} label={label}>{fields.map((f) => <option key={f.key} value={f.key}>{f.label}{f.required === true ? " *" : ""}{m.mapping[f.key] && m.mapping[f.key] !== header ? ` (moves from ${m.mapping[f.key]})` : ""}</option>)}</optgroup>)}
+      <td className="space-y-2 px-4 py-3">
+        {fields.map((field) => <div key={field.key} className="rounded border border-rule-2 p-2">
+          <div className="flex items-center justify-between gap-2"><span className="text-[13px] font-medium">{field.label}</span>
+          <button type="button" disabled={disabled} className="text-[12px] text-red" onClick={() => { edited.current = true; setM(prev => ({ ...prev, mapping: { ...prev.mapping, [field.key]: null } })); }}>Remove</button></div>
+          {field.help && <p className="text-[12px] text-ink-3">{field.help}</p>}
+          <input aria-label={`Default ${field.label} when ${header} is blank`} className="field mt-2" disabled={disabled}
+            list={field.ref ? (field.ref === "Account" ? accountListId(field.accountTypes) : `dl-${field.ref}`) : undefined}
+            placeholder="Default when blank (optional)" value={m.fixed[field.key] || ""}
+            onChange={e => { edited.current = true; setM(prev => ({ ...prev, fixed: { ...prev.fixed, [field.key]: e.target.value } })); }} />
+          {wrongType(field, values) && <p className="text-[12px] text-red" role="alert">{wrongType(field, values)}</p>}
+        </div>)}
+        <select aria-label={`Add mapping for ${header}`} className={cx("field", fields.length ? "border-green-line" : "")} disabled={disabled} value=""
+          onChange={e => { const key = e.target.value; if (!key) return; edited.current = true; setM(prev => ({ ...prev, mapping: assignColumn(def, prev.mapping, header, key), fixed: { ...prev.fixed, [key]: "" } })); }}>
+          <option value="">{fields.length ? "+ Add another QuickBooks field" : "— Select QuickBooks field —"}</option>
+          {fieldGroups.map(({ label, fields: options }) => <optgroup key={label} label={label}>{options.filter(f => m.mapping[f.key] !== header).map(f => <option key={f.key} value={f.key}>{f.label}{f.required === true ? " *" : ""}{m.mapping[f.key] ? ` (moves from ${m.mapping[f.key]})` : ""}</option>)}</optgroup>)}
         </select>
-        {field?.help && <p className="mt-1 text-[12px] text-ink-3">{field.help}</p>}
-        {field && <input aria-label={`Default ${field.label} when ${header} is blank`} className="field mt-2" disabled={disabled}
-          list={field.ref ? (field.ref === "Account" ? accountListId(field.accountTypes) : `dl-${field.ref}`) : undefined}
-          placeholder="Default when this column is blank (optional)" value={m.fixed[field.key] || ""}
-          onChange={(e) => { edited.current = true; setM({ ...m, fixed: { ...m.fixed, [field.key]: e.target.value } }); }} />}
-        <p className={cx("mt-1 text-[12px]", field ? "text-green" : "text-ink-3")}>{field ? `${def.label} · ${field.line ? "Line item" : "Transaction"}` : "Not imported"}</p>
-        {warning && <p className="mt-1 text-[12px] text-red" role="alert">{warning}</p>}
       </td>
     </tr>;
   };
@@ -135,7 +136,7 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
         <Panel pad={false} title={`Map Fields — ${def.label}`} actions={matching ? <Badge tone="blue">Matching {def.label.toLowerCase()}…</Badge> : matchingSaved
           ? <Badge tone="green"><Wand2 className="size-3" /> Saved {def.label.toLowerCase()} matching (by {matchingSaved.updatedBy})</Badge>
           : <Badge tone="blue"><Wand2 className="size-3" /> Matched for {def.label.toLowerCase()}</Badge>}>
-          <p className="border-b border-rule-2 px-4 py-3 text-[12.5px] text-ink-3">{headers.length} columns read from your worksheet · {used.size} mapped. Your column titles and sample values appear on the left; choose the matching QuickBooks field on the right.</p>
+          <p className="border-b border-rule-2 px-4 py-3 text-[12.5px] text-ink-3">{headers.length} columns read from your worksheet · {used.size} mapped. Your column titles and sample values appear on the left; choose one or more QuickBooks fields on the right.</p>
           <table className="w-full table-fixed" aria-label={`${def.label} column mapping`}>
             <colgroup><col className="w-[45%]" /><col className="w-[55%]" /></colgroup>
             <thead><tr className="border-b border-rule text-left text-[12px] text-ink-3"><th scope="col" className="px-4 py-2 font-medium">File Header</th><th scope="col" className="px-4 py-2 font-medium">QuickBooks Field</th></tr></thead>

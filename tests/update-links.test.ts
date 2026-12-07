@@ -67,7 +67,7 @@ test("bulk update never creates missing or ambiguous targets or overwrites a new
 });
 
 test("bulk update holds paid, applied, taxed and complex documents", () => {
-  for (const existing of [{ ...original, Balance: 0 }, { ...original, LinkedTxn: [{ TxnId: "P", TxnType: "Payment" }] }, { ...original, TxnTaxDetail: { TotalTax: 10 } }, { ...original, Line: [{ DetailType: "GroupLineDetail" }] }]) assert.throws(() => prepareUpdate(built, [existing]), /blocked|directly in QuickBooks/);
+  for (const existing of [{ ...original, Balance: 0 }, { ...original, LinkedTxn: [{ TxnId: "P", TxnType: "Estimate" }] }, { ...original, TxnTaxDetail: { TotalTax: 10 } }, { ...original, Line: [{ DetailType: "GroupLineDetail" }] }]) assert.throws(() => prepareUpdate(built, [existing]), /blocked|directly in QuickBooks/);
   assert.throws(() => prepareUpdate({ ...built, entity: "CreditMemo" }, [{ ...original, RemainingCredit: 50 }]), /blocked/);
 });
 
@@ -86,4 +86,13 @@ test("exported invoices retain version and line columns that map back into updat
   assert.equal(mapping.customer, "Customer"); assert.equal(mapping.item, "Line Product/Service");
   assert.equal(mapping.amount, "Line Amount");
   assert.equal(groupKey(def, { qboId: "45", customer: "C" }, 0), groupKey(def, { qboId: "45", customer: "C" }, 1));
+});
+
+test("paid invoices allow safe updates without writing payment links", () => {
+ const paid = { ...original, Balance: 0, LinkedTxn: [{ TxnId: "P", TxnType: "Payment" }] };
+ const u = prepareUpdate(built, [paid]);
+ assert.equal(u.body.sparse, true); assert.equal(u.body.LinkedTxn, undefined); assert.equal(u.body.Id, "45");
+ const reduced = { ...built, body: { ...built.body, Line: [{ ...built.body.Line[0], Amount: 90 }] } };
+ assert.throws(() => prepareUpdate(reduced, [paid]), /below the amount already applied/);
+ assert.equal(prepareUpdate(reduced, [{ ...paid, Balance: 30 }]).body.Line[0].Amount, 90);
 });
