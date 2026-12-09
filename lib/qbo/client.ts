@@ -174,3 +174,36 @@ export function qboLink(type: string, id: string, extra?: { paymentType?: string
   return `${APP_BASE}/app/homepage`;
 }
 
+
+
+/** Intuit's multipart upload, linked to an existing Bill ID. Never called before the Bill is verified.
+ * Use a stable request ID and verify the attachment via its metadata before marking the import complete.
+ */
+export async function uploadBillPdf(realmId:string,billId:string,fileName:string,bytes:Buffer,requestId:string):Promise<any>{
+  if(MOCK) throw new QboError("PDF posting is not supported in demo mode. Use an Intuit sandbox.");
+  if(!/^[A-Za-z0-9._-]{1,150}$/.test(fileName)) throw new QboError("Invalid attachment file name.");
+  const token=await accessToken(realmId);
+  const boundary="gatp_"+crypto.randomUUID().replace(/-/g,"");
+  const metadata=JSON.stringify({AttachableRef:[{EntityRef:{type:"Bill",value:billId}}],FileName:fileName,ContentType:"application/pdf"});
+  // Intuit's documented upload format includes base64 file content and explicit part headers.
+  const body=[
+    "--"+boundary,
+    'Content-Disposition: form-data; name="file_metadata_01"; filename="attachment.json"',
+    "Content-Type: application/json; charset=UTF-8",
+    "Content-Transfer-Encoding: 8bit","",""+metadata,
+    "--"+boundary,
+    'Content-Disposition: form-data; name="file_content_01"; filename="'+fileName+'"',
+    "Content-Type: application/pdf",
+    "Content-Transfer-Encoding: base64","",bytes.toString("base64"),
+    "--"+boundary+"--",""
+  ].join("\r\n");
+  const qs=new URLSearchParams({minorversion:MINOR,requestid:requestId});
+  const url=API_BASE+"/v3/company/"+realmId+"/upload?"+qs;
+  const r=await fetch(url,{method:"POST",headers:{Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"multipart/form-data; boundary="+boundary},body,cache:"no-store",signal:AbortSignal.timeout(25_000)});
+  const j=await r.json().catch(()=>({}));
+  const item=Array.isArray(j.AttachableResponse)?j.AttachableResponse[0]:undefined;
+  if(!r.ok||j.Fault||item?.Fault) throw new QboError(faultMessage(item?.Fault?item:j,r.status),String((item?.Fault||j.Fault)?.Error?.[0]?.code||""),r.status);
+  const attachment=item?.Attachable||j.Attachable;
+  if(!attachment?.Id) throw new QboError("QuickBooks did not return an attachment ID. Retry to check the existing attachment before uploading again.");
+  return attachment;
+}

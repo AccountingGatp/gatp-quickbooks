@@ -2,6 +2,7 @@ export const NAV_GROUPS = [
   { label: "Overview", items: [{ label: "Dashboard", href: "/", icon: "dashboard" }] },
   { label: "Batch Actions", items: [
     { label: "Bulk Upload", href: "/import", icon: "upload" },
+    { label: "Import PDF Bills", href: "/pdf-bills", icon: "file" },
     { label: "Download", href: "/export", icon: "download" },
     { label: "Delete", href: "/delete", icon: "delete" },
     { label: "Modify", href: "/import?operation=update", icon: "modify" },
