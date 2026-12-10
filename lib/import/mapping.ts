@@ -10,18 +10,16 @@ export function mappingForType(def: CatalogEntity, headers: string[], saved?: Ma
     return [key, h && headers.includes(h) ? h : matches.length === 1 ? matches[0] : null];
   }));
   const source = repairStatementMapping(def.key, headers, { ...autoMap(def.fields, headers), ...normalised });
-  const used = new Set<string>();
   return Object.fromEntries(def.fields.map((f) => {
     const h = source[f.key];
-    const valid = h && headers.includes(h) && !used.has(h) ? h : null;
-    if (valid) used.add(valid);
+    const valid = h && headers.includes(h) ? h : null;
     return [f.key, valid];
   })) as Mapping;
 }
 
-/** One file column -> one destination, one destination -> one file column. */
+/** One file column may feed several destinations. */
 export function assignColumn(def: CatalogEntity, input: Mapping, header: string, field: string) {
-  const out = Object.fromEntries(def.fields.map((f) => [f.key, input[f.key] === header ? null : input[f.key] || null])) as Mapping;
+  const out = Object.fromEntries(def.fields.map((f) => [f.key, !field && input[f.key] === header ? null : input[f.key] || null])) as Mapping;
   if (def.fields.some((f) => f.key === field)) out[field] = header;
   return out;
 }

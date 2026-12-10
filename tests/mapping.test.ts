@@ -16,12 +16,12 @@ test("the same file headers map to fields of the chosen transaction type", () =>
   for (const [key, mapping] of [["invoices", invoice], ["bills", bill], ["bank-statement", bank]] as const) assert.deepEqual(Object.keys(mapping), type(key).fields.map((f) => f.key));
 });
 
-test("saved mappings cannot leak another type's fields, obsolete headers or duplicate sources", () => {
+test("saved mappings cannot leak another type's fields, obsolete headers but retain shared sources", () => {
   const def = type("invoices"), headers = ["Date", "Customer", "Amount"];
   const result = mappingForType(def, headers, { vendor: "Customer", customer: "Customer", date: "Date", memo: "Customer", description: "Gone", amount: null });
   assert.equal(result.vendor, undefined); assert.equal(result.description, null);
   assert.equal(result.amount, null, "an explicit ignore stays ignored");
-  assert.equal(repeatedSource(result), null);
+  assert.equal(result.memo, "Customer"); assert.equal(repeatedSource(result), "Customer");
   assert(Object.values(result).every((h) => h === null || headers.includes(h)));
 });
 
@@ -33,7 +33,7 @@ test("assigning a file column moves its target without duplicate or foreign mapp
   const ignored = assignColumn(def, moved, "Date", "");
   assert.equal(ignored.date, null); assert.equal(ignored.customer, "Customer");
   const foreign = assignColumn(def, ignored, "Customer", "vendor");
-  assert.equal(foreign.vendor, undefined); assert.equal(foreign.customer, null);
+  assert.equal(foreign.vendor, undefined); assert.equal(foreign.customer, "Customer");
   assert.equal(repeatedSource({ date: "Date", memo: "Date" }), "Date");
 });
 
@@ -41,4 +41,12 @@ test("saved layout matches reuse this file's spelling and preserve both register
   const result = mappingForType(type("bank-statement"), ["DATE", "PAYMENT", "DEPOSIT"], { date: "Date", amount: "Deposit", debit: null, credit: null });
   assert.equal(result.date, "DATE"); assert.equal(result.amount, null);
   assert.equal(result.debit, "PAYMENT"); assert.equal(result.credit, "DEPOSIT");
+});
+
+test("Memo maps to multiple destinations and survives saved mapping", () => {
+ const def = type("invoices"), headers = ["Memo"];
+ let m = mappingForType(def, headers);
+ for (const key of ["memo", "description", "docNumber"]) m = assignColumn(def, m, "Memo", key);
+ assert.equal(m.memo, "Memo"); assert.equal(m.description, "Memo"); assert.equal(m.docNumber, "Memo");
+ assert.deepEqual(mappingForType(def, headers, m), m);
 });
