@@ -4,6 +4,7 @@ export function txnTotal(entity: string, body: any): number {
   if (entity === "Transfer") return round2(Number(body.Amount || 0));
   if (["Payment", "BillPayment"].includes(entity) && body.TotalAmt != null) return round2(Number(body.TotalAmt));
   const lines: any[] = body.Line || [];
+  if (entity === "Deposit") return round2(body.TotalAmt != null ? Number(body.TotalAmt) : lines.reduce((s,l)=>s+Number(l.Amount||0),0)-Number(body.CashBack?.Amount||0));
   if (entity === "JournalEntry") return round2(lines.filter((l) => l.JournalEntryLineDetail?.PostingType === "Debit").reduce((s, l) => s + Number(l.Amount || 0), 0));
   return round2(lines.reduce((s, l) => s + Number(l.Amount || 0), 0));
 }

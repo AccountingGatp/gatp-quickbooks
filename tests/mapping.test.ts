@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { catalog } from "../lib/import/entities";
-import { assignColumn, mappingForType, repeatedSource } from "../lib/import/mapping";
+import { assignColumn, assignField, mappingForType, repeatedSource } from "../lib/import/mapping";
 
 const type = (key: string) => catalog().find((e) => e.key === key)!;
 
@@ -41,4 +41,13 @@ test("saved layout matches reuse this file's spelling and preserve both register
   const result = mappingForType(type("bank-statement"), ["DATE", "PAYMENT", "DEPOSIT"], { date: "Date", amount: "Deposit", debit: null, credit: null });
   assert.equal(result.date, "DATE"); assert.equal(result.amount, null);
   assert.equal(result.debit, "PAYMENT"); assert.equal(result.credit, "DEPOSIT");
+});
+
+test("SaaSant deposit layout maps provided columns and keeps absent optional fields blank",()=>{
+ const headers=["Date","Deposit To Account","Received From","Line Amount","Linked Transaction Type","Linked Transaction Number","Currency Code"];
+ const def=type("deposits"),m=mappingForType(def,headers);
+ assert.equal(m.linkedTxnType,"Linked Transaction Type");assert.equal(m.linkedTxnNumber,"Linked Transaction Number");assert.equal(m.category,null);assert.equal(m.linkedTxnId,null);assert.equal(m.cashBackAmount,null);assert.equal(m.currency,"Currency Code");assert.equal(m.exchangeRate,null);
+ assert.equal(repeatedSource(m),null);
+ const reset=assignField(def,m,"linkedTxnNumber","",headers);assert.equal(reset.linkedTxnNumber,null);
+ const move=assignField(def,m,"memo","Received From",headers);assert.equal(move.memo,"Received From");assert.equal(move.payee,null);assert.equal(repeatedSource(move),null);
 });

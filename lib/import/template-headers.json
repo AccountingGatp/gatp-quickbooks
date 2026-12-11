@@ -258,7 +258,17 @@
       "Line Ref No",
       "Line Amount",
       "Line Class",
-      "Memo"
+      "Linked Transaction Id",
+      "Linked Transaction Type",
+      "Linked Transaction Number",
+      "Cash Back Account",
+      "Cash Back Memo",
+      "Cash Back Amount",
+      "QB ID",
+      "Memo",
+      "Location",
+      "Currency Code",
+      "Exchange Rate"
     ]
   },
   "purchase-orders": {

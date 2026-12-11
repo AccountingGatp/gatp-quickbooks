@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Wand2, Info } from "lucide-react";
+import { Wand2, Info } from "lucide-react";
 import { Badge, Button, Label, Panel, Toggle, cx, useToast } from "@/components/ui";
 import { statementMappingIssue } from "@/lib/import/automap";
 import { api } from "@/lib/client";
-import { assignColumn, mappingForType } from "@/lib/import/mapping";
+import { assignField, mappingForType } from "@/lib/import/mapping";
 import type { CatalogEntity } from "@/lib/import/entities";
 import { SETTING_LABELS } from "@/lib/terminology";
 import type { ImportSettings } from "@/lib/types";
@@ -23,7 +23,8 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
   const [matchingSaved, setMatchingSaved] = useState(saved);
   const edited = useRef(false);
   const request = useRef(0);
-  const [more, setMore] = useState(false);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [preview, setPreview] = useState(false);
   const def = cat.find((e) => e.key === m.entity)!;
   const initKey = JSON.stringify(initial);
   useEffect(() => {
@@ -38,7 +39,7 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
     edited.current = true;
     const d = cat.find((e) => e.key === key)!;
     const token = ++request.current;
-    setMore(false); setMatching(true); setMatchingSaved(null);
+    setExpanded({}); setPreview(false); setMatching(true); setMatchingSaved(null);
     setM((prev) => ({ ...prev, entity: key, mapping: mappingForType(d, headers), fixed: {}, flipSign: !!d.sign?.defaultFlip }));
     try {
       const result = await api("/api/mappings", { json: { headers, entity: key } });
@@ -54,10 +55,6 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
   };
   const used = new Set(Object.values(m.mapping).filter(Boolean) as string[]);
   const sample = (h: string) => samples.map((s) => s[h]).filter((v) => v != null && String(v).trim() !== "").slice(0, 3).map(String);
-  const unmappedFields = def.fields.filter((f) => !m.mapping[f.key]);
-  const isMain = (f: CatalogEntity["fields"][number]) => !!f.required || !!m.fixed[f.key] || ["bankAccount", "ccAccount", "payee", "category", "memo", "docNumber", "paymentIds", "billNo"].includes(f.key);
-  const main = unmappedFields.filter(isMain);
-  const rest = unmappedFields.filter((f) => !isMain(f));
   const missing = def.fields.filter((f) => f.required === true && !m.mapping[f.key] && !m.fixed[f.key]);
   const oneOf = def.fields.filter((f) => f.required === "one-of");
   const oneOfMissing = oneOf.length > 0 && !oneOf.some((f) => m.mapping[f.key] || m.fixed[f.key]);
@@ -71,51 +68,55 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
     const strip = (x: string) => low(x).split(":").map((p) => p.replace(/^\d[\d.-]*\s+/, "")).join(":");
     const bad = samples.map((v) => lists.Account.find((a) => low(a.name) === strip(v) || low(a.name.split(":").pop()!) === strip(v).split(":").pop()))
       .filter((a): a is NonNullable<typeof a> => !!a && !!a.type && !f.accountTypes!.includes(a.type));
-    return bad.length ? `This column holds ${bad[0].type} accounts like “${bad[0].name}”, not ${f.accountTypes.join(" / ")} accounts. Map it to the line account instead, then set ${f.label} under “Values not supplied by file columns”.` : "";
+    return bad.length ? `This column holds ${bad[0].type} accounts like “${bad[0].name}”, not ${f.accountTypes.join(" / ")} accounts. Map it to the line account instead, then use Fixed value for ${f.label}.` : "";
   };
-  const fixedRow = (f: CatalogEntity["fields"][number]) => {
-    const dlId = f.type === "ref" ? (f.ref === "Account" ? accountListId(f.accountTypes) : `dl-${f.ref}`) : f.options ? `dl-opt-${f.key}` : undefined;
-    return <div key={f.key} className="grid gap-2 border-b border-rule-2 px-4 py-3 last:border-0 sm:grid-cols-[1fr_1fr]">
-      <label htmlFor={`fixed-${f.key}`} className="text-[13px] font-medium">{f.label}{f.required === true && <span className="ml-1 text-red">*</span>}
-        {f.help && <span className="mt-1 block text-[12px] font-normal text-ink-3">{f.help}</span>}
-        {f.required === "one-of" && <span className="mt-1 block text-[12px] font-normal text-ink-3">Use this amount or map another amount field.</span>}
-      </label>
-      <input id={`fixed-${f.key}`} className="field" list={dlId} disabled={disabled} placeholder={`Same ${f.label.toLowerCase()} for every row`} value={m.fixed[f.key] || ""}
-        onChange={(e) => { edited.current = true; setM({ ...m, fixed: { ...m.fixed, [f.key]: e.target.value } }); }} />
-      {f.options && <datalist id={`dl-opt-${f.key}`}>{f.options.map((o) => <option key={o} value={o} />)}</datalist>}
-    </div>;
-  };
-  const columnRow = (header: string) => {
-    const field = def.fields.find((f) => m.mapping[f.key] === header);
-    const values = sample(header);
-    const warning = field ? wrongType(field, values) : "";
-    return <tr key={header} className="border-b border-rule-2 align-top last:border-0">
+  const fieldRow = (f: CatalogEntity["fields"][number]) => {
+    const h = m.mapping[f.key] || "";
+    const values = h ? sample(h) : [];
+    const fixed = m.fixed[f.key] || "";
+    const warning = wrongType(f, values);
+    const dlId = f.type === "ref" ? (f.ref === "Account" ? accountListId(f.accountTypes) : "dl-"+f.ref) : undefined;
+    const showFixed = !!expanded[f.key] || !!fixed;
+    return <tr key={f.key} className="border-b border-rule-2 align-top last:border-0">
       <th scope="row" className="px-4 py-3 text-left">
-        <div className="break-words text-[13.5px] font-semibold">{header}</div>
-        {values.length > 0 && <div className="mt-1 break-words text-[12px] font-normal text-ink-3">{values.join(" · ")}</div>}
+        <div className="break-words text-[13.5px] font-semibold">{f.label}{f.required === true && <span className="ml-1 text-red">*</span>}</div>
+        {values.length>0 && <div className="mt-1 break-words text-[12px] font-normal text-ink-3">{values.join(" · ")}</div>}
+        {f.help && <p className="mt-1 text-[12px] font-normal text-ink-3">{f.help}</p>}
+        {f.required === "one-of" && <p className="mt-1 text-xs font-normal text-ink-3">Supply this or another amount field.</p>}
       </th>
-      <td className="px-4 py-3">
-        <select aria-label={`Map ${header}`} className={cx("field", field ? "border-green-line" : "")} disabled={disabled} value={field?.key || ""}
-          onChange={(e) => { edited.current = true; const key = e.target.value; setM((prev) => ({ ...prev, mapping: assignColumn(def, prev.mapping, header, key), fixed: { ...prev.fixed, ...(key ? { [key]: "" } : {}) } })); }}>
-          <option value="">— Ignore this column —</option>
-          {fieldGroups.map(({ label, fields }) => fields.length > 0 &&
-            <optgroup key={label} label={label}>{fields.map((f) => <option key={f.key} value={f.key}>{f.label}{f.required === true ? " *" : ""}{m.mapping[f.key] && m.mapping[f.key] !== header ? ` (moves from ${m.mapping[f.key]})` : ""}</option>)}</optgroup>)}
+      <td className="px-2 py-3 text-center" aria-label={h?"Mapped":fixed?"Fixed value":"Unmapped"}>
+        <span className={cx("inline-grid size-5 place-items-center rounded-full text-xs",h||fixed?"bg-green text-white":"bg-ledger text-ink-3")}>{h||fixed?"✓":"–"}</span>
+      </td>
+      <td className="px-3 py-3">
+        <select aria-label={"Map "+f.label} className={cx("field w-full",h?"border-green-line":"")} disabled={disabled} value={h}
+          onChange={e=>{edited.current=true; const value=e.target.value; setM(prev=>({...prev,mapping:assignField(def,prev.mapping,f.key,value,headers),fixed:{...prev.fixed,[f.key]:""}}));}}>
+          <option value=""> </option>
+          {headers.map(col=>{const other=def.fields.find(g=>g.key!==f.key&&m.mapping[g.key]===col);return <option key={col} value={col}>{col}{other?" (mapped to "+other.label+")":""}</option>;})}
         </select>
-        {field?.help && <p className="mt-1 text-[12px] text-ink-3">{field.help}</p>}
-        {field && <input aria-label={`Default ${field.label} when ${header} is blank`} className="field mt-2" disabled={disabled}
-          list={field.ref ? (field.ref === "Account" ? accountListId(field.accountTypes) : `dl-${field.ref}`) : undefined}
-          placeholder="Default when this column is blank (optional)" value={m.fixed[field.key] || ""}
-          onChange={(e) => { edited.current = true; setM({ ...m, fixed: { ...m.fixed, [field.key]: e.target.value } }); }} />}
-        <p className={cx("mt-1 text-[12px]", field ? "text-green" : "text-ink-3")}>{field ? `${def.label} · ${field.line ? "Line item" : "Transaction"}` : "Not imported"}</p>
-        {warning && <p className="mt-1 text-[12px] text-red" role="alert">{warning}</p>}
+        {showFixed && <div className="mt-2 space-y-1">
+          <label className="block text-xs text-ink-3" htmlFor={"fixed-"+f.key}>{h?"Default if source cell is blank":"Fixed value for every row"}</label>
+          {f.options?.length?<select id={"fixed-"+f.key} className="field" value={fixed} disabled={disabled} onChange={e=>{edited.current=true;setM(prev=>({...prev,fixed:{...prev.fixed,[f.key]:e.target.value}}));}}><option value=""> </option>{f.options.map(o=><option key={o} value={o}>{o}</option>)}</select>:
+          <input id={"fixed-"+f.key} className="field" list={dlId} disabled={disabled} value={fixed} placeholder="Optional fixed value" onChange={e=>{edited.current=true;setM(prev=>({...prev,fixed:{...prev.fixed,[f.key]:e.target.value}}));}}/>}
+        </div>}
+        {warning&&<p className="mt-1 text-xs text-red" role="alert">{warning}</p>}
+      </td>
+      <td className="px-3 py-3 text-right">
+        <div className="flex flex-wrap justify-end gap-2 text-xs">
+          <button type="button" disabled={disabled} className="text-ink-2 hover:underline" onClick={()=>setExpanded(prev=>({...prev,[f.key]:!prev[f.key]}))}>{showFixed&&!fixed?"Hide value":"Fixed value"}</button>
+          <button type="button" disabled={disabled||(!h&&!fixed)} className="text-ink-2 hover:underline disabled:opacity-40" onClick={()=>{edited.current=true;setM(prev=>({...prev,mapping:assignField(def,prev.mapping,f.key,"",headers),fixed:{...prev.fixed,[f.key]:""}}));setExpanded(prev=>({...prev,[f.key]:false}));}}>Reset</button>
+        </div>
       </td>
     </tr>;
   };
+  const cash = (f: CatalogEntity["fields"][number]) => f.key.startsWith("cashBack");
+  const other = (f: CatalogEntity["fields"][number]) => ["qboId","syncToken","memo","location","currency","exchangeRate"].includes(f.key)&&!f.line;
   const fieldGroups = [
-    { label: "Required fields", fields: def.fields.filter((f) => f.required === true) },
-    { label: "Transaction fields", fields: def.fields.filter((f) => f.required !== true && !f.line) },
-    { label: "Line item fields", fields: def.fields.filter((f) => f.required !== true && f.line) },
-  ];
+    {label:"Transaction Details",fields:def.fields.filter(f=>!f.line&&!cash(f)&&!other(f))},
+    {label:"Line Details",fields:def.fields.filter(f=>f.line)},
+    {label:"Cash Back Details",fields:def.fields.filter(cash)},
+    {label:"Other Fields",fields:def.fields.filter(other)},
+  ].filter(g=>g.fields.length);
+  const unused=headers.filter(h=>!used.has(h));
   const set = (k: keyof ImportSettings, v: ImportSettings[keyof ImportSettings]) => { edited.current = true; setM({ ...m, settings: { ...m.settings, [k]: v } }); };
 
   return (
@@ -135,19 +136,21 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
         <Panel pad={false} title={`Map Fields — ${def.label}`} actions={matching ? <Badge tone="blue">Matching {def.label.toLowerCase()}…</Badge> : matchingSaved
           ? <Badge tone="green"><Wand2 className="size-3" /> Saved {def.label.toLowerCase()} matching (by {matchingSaved.updatedBy})</Badge>
           : <Badge tone="blue"><Wand2 className="size-3" /> Matched for {def.label.toLowerCase()}</Badge>}>
-          <p className="border-b border-rule-2 px-4 py-3 text-[12.5px] text-ink-3">{headers.length} columns read from your worksheet · {used.size} mapped. Your column titles and sample values appear on the left; choose the matching QuickBooks field on the right.</p>
-          <table className="w-full table-fixed" aria-label={`${def.label} column mapping`}>
-            <colgroup><col className="w-[45%]" /><col className="w-[55%]" /></colgroup>
-            <thead><tr className="border-b border-rule text-left text-[12px] text-ink-3"><th scope="col" className="px-4 py-2 font-medium">File Header</th><th scope="col" className="px-4 py-2 font-medium">QuickBooks Field</th></tr></thead>
-            <tbody>{headers.map(columnRow)}</tbody>
-          </table>
+          <p className="border-b border-rule-2 px-4 py-3 text-[12.5px] text-ink-3">{headers.length} uploaded columns · {used.size} mapped. Select an uploaded column for each QuickBooks field. Leave optional fields blank. Use Fixed value only when the file does not supply a value or needs a default.</p>
+          {fieldGroups.map(group=><section key={group.label} className="border-b border-rule last:border-0">
+            <h3 className="bg-ledger px-4 py-3 text-[13px] font-semibold">{group.label}</h3>
+            <div className="overflow-x-auto"><table className="w-full min-w-[560px] table-fixed" aria-label={def.label+" "+group.label}>
+              <colgroup><col className="w-[35%]"/><col className="w-[8%]"/><col className="w-[38%]"/><col className="w-[19%]"/></colgroup>
+              <thead><tr className="border-b border-rule text-left text-xs text-ink-3"><th className="px-4 py-2 font-medium">QuickBooks Field</th><th className="px-2 py-2"><span className="sr-only">Status</span></th><th className="px-3 py-2 font-medium">Uploaded Fields</th><th className="px-3 py-2 text-right font-medium">Action</th></tr></thead>
+              <tbody>{group.fields.map(fieldRow)}</tbody>
+            </table></div>
+          </section>)}
+          {!!unused.length&&<p className="px-4 py-3 text-xs text-ink-3">Unmapped uploaded columns (not imported): {unused.join(", ")}</p>}
         </Panel>
-        {unmappedFields.length > 0 && <Panel pad={false} title="Values not supplied by file columns">
-          <p className="border-b border-rule-2 px-4 py-3 text-[12.5px] text-ink-3">Map another column above, or set a value here for every row. Only fields for {def.label.toLowerCase()} are shown.</p>
-          {main.map(fixedRow)}
-          {rest.length > 0 && <><button disabled={disabled} onClick={() => setMore(!more)} className="flex w-full items-center gap-1.5 border-t border-rule-2 px-4 py-2.5 text-left text-[13px] font-medium text-ink-2 hover:bg-ledger">
-            {more ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />} {more ? "Hide" : "Show"} {rest.length} optional {def.label.toLowerCase()} fields
-          </button>{more && rest.map(fixedRow)}</>}
+        {preview&&<Panel title="Preview Mapping" pad={false}>
+          <p className="px-4 py-3 text-xs text-ink-3">Mapped and fixed values only. This preview does not post anything to QuickBooks.</p>
+          <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="border-b border-rule"><th className="p-3">QuickBooks field</th><th className="p-3">Uploaded field / fixed value</th><th className="p-3">Example</th></tr></thead>
+          <tbody>{def.fields.filter(f=>m.mapping[f.key]||m.fixed[f.key]).map(f=><tr key={f.key} className="border-b border-rule-2"><td className="p-3">{f.label}</td><td className="p-3">{m.mapping[f.key]||"Fixed value"}{m.fixed[f.key]?" · "+m.fixed[f.key]:""}</td><td className="p-3">{(m.mapping[f.key]?sample(m.mapping[f.key]!).join(" · "):"")||m.fixed[f.key]||"—"}</td></tr>)}</tbody></table></div>
         </Panel>}
       </div>
       <aside className="space-y-5">
@@ -198,6 +201,7 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
               Still needed: {[...missing.map((f) => f.label), ...(oneOfMissing ? [oneOf.map((f) => f.label).join(" or ")] : [])].join(", ")}. Match a column or type a value for every row.
             </p>
           ) : !amountMappingIssue && <p className="mb-3 text-[13px] text-ink-3">All required {def.label.toLowerCase()} fields are covered. Next, every row is checked against QuickBooks. Nothing is posted yet.</p>}
+          <Button variant="ghost" className="mb-2 w-full" disabled={disabled} onClick={()=>setPreview(v=>!v)}>{preview?"Hide Mapping Preview":"Preview Mapping"}</Button>
           <Button variant="primary" size="lg" className="w-full" loading={busy} disabled={disabled || !!missing.length || oneOfMissing || !!amountMappingIssue} onClick={() => onSubmit(m)}>Review</Button>
           {onCancel && <Button variant="ghost" className="mt-2 w-full" onClick={onCancel}>Back to Review</Button>}
         </div>

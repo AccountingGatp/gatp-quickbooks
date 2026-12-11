@@ -4,6 +4,7 @@
 import type { EntityGroup, FieldDef, ImportSettings, Issue, RefKind } from "../types";
 import type { Resolver, Ref } from "./resolver";
 import { linkedPaymentLines } from "./deposit-links";
+import { buildLinkedDepositLine, hasDepositLink, type DepositSource } from "./linked-deposits";
 import { ENTITY_LABELS } from "../terminology";
 
 export type Vals = Record<string, string>;
@@ -18,6 +19,8 @@ export type BuildCtx = {
   usedBills?: Set<string>; // bills already paid by an earlier line of the same file
   depositPayments?: Map<string, { amount: number; account: string; customer: string; deposited: boolean }>;
   usedPayments?: Set<string>;
+  depositSources?: Map<string, DepositSource>;
+  usedDepositSources?: Set<string>;
 };
 export type OpenBill = { id: string; balance: number; date: string; docNumber?: string };
 
@@ -418,21 +421,48 @@ export const ENTITIES: EntityDef[] = [
       D("date", "Date", ["Deposit Date"], { required: true }),
       R("account", "Deposit To Account", "Account", ["Deposit To", "Bank Account", "Account"], { required: true, accountTypes: ["Bank", "Other Current Asset"] }),
       L(R("payee", "Received From", "Name", ["Customer", "Payer", "Name"], { prefer: "Customer" })),
-      L(R("category", "Line Account", "Account", ["From Account", "Income Account", "Category"], { required: true })),
+      L(R("category", "Line Account", "Account", ["From Account", "Income Account", "Category"], { help: "Required for a direct deposit; leave blank when linking an existing receipt or payment." })),
       L(T("description", "Line Description", ["Description"])),
       L(R("paymentMethod", "Line Payment Method", "PaymentMethod", ["Payment Method"])),
       L(T("checkNo", "Line Ref No", ["Check No", "Ref No (Line)"], { max: 20 })),
       L(N("amount", "Line Amount", ["Amount"], { required: true })),
       L(R("className", "Line Class", "Class", ["Class"])),
-      MEMO, LOCATION,
+      L(T("linkedTxnId", "Linked Transaction Id", ["Linked Transaction ID", "Linked Txn ID"], { help: "Existing QuickBooks ID; use this or the linked transaction number." })),
+      L(T("linkedTxnType", "Linked Transaction Type", ["Linked Txn Type"], { options: ["SalesReceipt", "Payment"], help: "Required when linking a receipt or payment. Other transaction types are not supported." })),
+      L(T("linkedTxnNumber", "Linked Transaction Number", ["Linked Transaction No", "Linked Txn Number"], { help: "Exact SalesReceipt number. For Payment use its QuickBooks ID." })),
+      R("cashBackAccount", "Cash Back Account", "Account", ["Cashback Account"], { accountTypes: ["Bank", "Other Current Asset"], help: "Required only when cash back is supplied." }),
+      T("cashBackMemo", "Cash Back Memo", ["Cashback Memo"]),
+      N("cashBackAmount", "Cash Back Amount", ["Cashback Amount"]),
+      T("qboId", "QB ID", ["QbId", "QuickBooks ID", "QuickBooks Id"], { help: "Existing record ID; leave blank for new deposits. Deposit updates are not supported." }),
+      MEMO, LOCATION, ...CURRENCY,
     ],
     build: (rows, c) => {
       const v = rows[0];
+      if (rows.some(x=>x.qboId)) throw new Error("QB ID is for existing records. Leave blank to create a new deposit.");
+      const cashAmount = num(v.cashBackAmount) ?? 0;
+      if (!Number.isFinite(cashAmount) || cashAmount < 0) throw new Error("Cash Back Amount must be nonnegative.");
+      if (cashAmount > 0 && !v.cashBackAccount) throw new Error("Cash Back Account is required when cash back is supplied.");
+      if (!cashAmount && (v.cashBackAccount || v.cashBackMemo)) throw new Error("Enter a positive Cash Back Amount or leave all Cash Back fields blank.");
+      if (cashAmount > 0 && cashAmount >= sum(rows)) throw new Error("Cash back must be less than the total deposit lines.");
+      if (v.cashBackAccount && ref(c,"Account",v.cashBackAccount)?.value===ref(c,"Account",v.account)?.value) throw new Error("Cash Back Account must differ from the deposit account.");
+      const localUsed=new Set(c.usedDepositSources || []);
+      const localCtx={...c,usedDepositSources:localUsed};
+      const lines=rows.map(x=>{
+        if(hasDepositLink(x))return buildLinkedDepositLine(x,localCtx);
+        if(!x.category)throw new Error("Line Account is required for a direct deposit (or provide a linked transaction).");
+        const account=ref(c,"Account",x.category)!;
+        if(account.item?.subType==="UndepositedFunds")throw new Error("Deposits from Undeposited Funds need an explicit linked transaction ID or number. Do not create an unlinked deposit.");
+        if(!Number.isFinite(num(x.amount))||num(x.amount)===0)throw new Error("Deposit line amount must be nonzero.");
+        return clean({ Amount:r2(num(x.amount)||0),DetailType:"DepositLineDetail",Description:x.description||undefined,DepositLineDetail:clean({AccountRef:R_(account),Entity:partyRef(c,x,"Customer"),PaymentMethodRef:R_(ref(c,"PaymentMethod",x.paymentMethod)),CheckNum:x.checkNo||undefined,ClassRef:R_(ref(c,"Class",x.className))}) });
+      });
+      if(sum(rows)-cashAmount<=0)throw new Error("Net deposit must be positive.");
+      c.usedDepositSources=localUsed;
       return {
         entity: "Deposit", label: "Deposit",
         body: clean({
           ...common(v, c), DocNumber: undefined, DepositToAccountRef: R_(ref(c, "Account", v.account)),
-          Line: rows.map((x) => clean({ Amount: r2(num(x.amount) || 0), DetailType: "DepositLineDetail", Description: x.description || undefined, DepositLineDetail: clean({ AccountRef: R_(ref(c, "Account", x.category)), Entity: partyRef(c, x, "Customer"), PaymentMethodRef: R_(ref(c, "PaymentMethod", x.paymentMethod)), CheckNum: x.checkNo || undefined, ClassRef: R_(ref(c, "Class", x.className)) }) })),
+          CashBack:cashAmount>0?clean({AccountRef:R_(ref(c,"Account",v.cashBackAccount)),Amount:r2(cashAmount),Memo:v.cashBackMemo||undefined}):undefined,
+          Line:lines,
         }),
       };
     },

@@ -31,3 +31,11 @@ export function repeatedSource(mapping: Mapping) {
   for (const h of Object.values(mapping)) if (h) { if (seen.has(h)) return h; seen.add(h); }
   return null;
 }
+
+
+/** Map a QuickBooks destination to a file header; blank explicitly clears it. */
+export function assignField(def: CatalogEntity, input: Mapping, field: string, header: string, headers: string[]) {
+  if (!def.fields.some((f) => f.key === field)) return mappingForType(def, headers, input);
+  if (!header || !headers.includes(header)) return { ...input, [field]: null };
+  return assignColumn(def, input, header, field);
+}
