@@ -40,7 +40,7 @@ export const PUT = route(async (req: Request, { params }: P) => {
     if (clash) throw new Error(`The “${mapping[f.key]}” column can’t be both ${f.label} and ${clash.label}. In a QuickBooks register it is the other side of each line; set ${f.label} to “Not in the file” and pick the account on the right.`);
   }
   const repeated = repeatedSource(mapping);
-  if (repeated) throw new Error(`The file column “${repeated}” is mapped more than once. Choose one ${def.label.toLowerCase()} field for each file column.`);
+  if (repeated) throw new Error(`The file column “${repeated}” is mapped to incompatible fields. Only Memo, Description and supported reference fields can share a source column.`);
   const settings = importSettings(body.settings, { ...DEFAULT_SETTINGS, ...(job.settings || {}) });
   if (job.operation === "update" && settings.processEachLine) throw new Error("Modify requires complete transactions. Turn off Process each line as an individual Transaction.");
 

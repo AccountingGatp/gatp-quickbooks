@@ -91,7 +91,7 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
         <select aria-label={"Map "+f.label} className={cx("field w-full",h?"border-green-line":"")} disabled={disabled} value={h}
           onChange={e=>{edited.current=true; const value=e.target.value; setM(prev=>({...prev,mapping:assignField(def,prev.mapping,f.key,value,headers),fixed:{...prev.fixed,[f.key]:""}}));}}>
           <option value=""> </option>
-          {headers.map(col=>{const other=def.fields.find(g=>g.key!==f.key&&m.mapping[g.key]===col);return <option key={col} value={col}>{col}{other?" (mapped to "+other.label+")":""}</option>;})}
+          {headers.map(col=>{const others=def.fields.filter(g=>g.key!==f.key&&m.mapping[g.key]===col).map(g=>g.label);return <option key={col} value={col}>{col}{others.length?" (also mapped to "+others.join(", ")+")":""}</option>;})}
         </select>
         {showFixed && <div className="mt-2 space-y-1">
           <label className="block text-xs text-ink-3" htmlFor={"fixed-"+f.key}>{h?"Default if source cell is blank":"Fixed value for every row"}</label>
@@ -136,7 +136,7 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
         <Panel pad={false} title={`Map Fields — ${def.label}`} actions={matching ? <Badge tone="blue">Matching {def.label.toLowerCase()}…</Badge> : matchingSaved
           ? <Badge tone="green"><Wand2 className="size-3" /> Saved {def.label.toLowerCase()} matching (by {matchingSaved.updatedBy})</Badge>
           : <Badge tone="blue"><Wand2 className="size-3" /> Matched for {def.label.toLowerCase()}</Badge>}>
-          <p className="border-b border-rule-2 px-4 py-3 text-[12.5px] text-ink-3">{headers.length} uploaded columns · {used.size} mapped. Select an uploaded column for each QuickBooks field. Leave optional fields blank. Use Fixed value only when the file does not supply a value or needs a default.</p>
+          <p className="border-b border-rule-2 px-4 py-3 text-[12.5px] text-ink-3">{headers.length} uploaded columns · {used.size} mapped. Select an uploaded column for each QuickBooks field. Memo, Description and supported reference fields may share a column. Document/reference numbers can affect transaction grouping; choose them carefully. Leave optional fields blank. Use Fixed value only when the file does not supply a value or needs a default.</p>
           {fieldGroups.map(group=><section key={group.label} className="border-b border-rule last:border-0">
             <h3 className="bg-ledger px-4 py-3 text-[13px] font-semibold">{group.label}</h3>
             <div className="overflow-x-auto"><table className="w-full min-w-[560px] table-fixed" aria-label={def.label+" "+group.label}>

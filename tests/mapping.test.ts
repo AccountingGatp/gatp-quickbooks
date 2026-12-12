@@ -51,3 +51,28 @@ test("SaaSant deposit layout maps provided columns and keeps absent optional fie
  const reset=assignField(def,m,"linkedTxnNumber","",headers);assert.equal(reset.linkedTxnNumber,null);
  const move=assignField(def,m,"memo","Received From",headers);assert.equal(move.memo,"Received From");assert.equal(move.payee,null);assert.equal(repeatedSource(move),null);
 });
+
+test("one uploaded Memo column can map to Memo, Description and Ref No together", () => {
+  const def = type("expenses"), headers = ["Memo", "Description", "Amount"];
+  let m = mappingForType(def, headers);
+  for (const field of ["memo", "description", "docNumber"]) m = assignField(def, m, field, "Memo", headers);
+  assert.equal(m.memo, "Memo"); assert.equal(m.description, "Memo"); assert.equal(m.docNumber, "Memo");
+  assert.equal(repeatedSource(m), null);
+  assert.deepEqual(mappingForType(def, headers, m), m);
+  const cleared = assignField(def, m, "description", "", headers);
+  assert.equal(cleared.description, null); assert.equal(cleared.memo, "Memo"); assert.equal(cleared.docNumber, "Memo");
+  const changed = assignField(def, m, "description", "Description", headers);
+  assert.equal(changed.memo, "Memo"); assert.equal(changed.docNumber, "Memo"); assert.equal(changed.description, "Description");
+  assert.equal(repeatedSource({ ...m, amount: "Memo" }), "Memo");
+  const moved = assignField(def, m, "amount", "Memo", headers);
+  assert.equal(moved.amount, "Memo"); assert.equal(moved.memo, null); assert.equal(moved.description, null); assert.equal(moved.docNumber, null);
+});
+
+test("shared statement memo and check reference survive saved mapping reload", () => {
+  const def = type("bank-statement"), headers = ["Memo", "Date", "Amount"];
+  const m = mappingForType(def, headers, { description: "Memo", memo: "Memo", checkNo: "Memo" });
+  assert.equal(m.description, "Memo"); assert.equal(m.memo, "Memo"); assert.equal(m.checkNo, "Memo");
+  assert.equal(repeatedSource(m), null);
+  assert.equal(repeatedSource({ debit: "Amount", credit: "Amount" }), "Amount");
+  assert.equal(repeatedSource({ bankAccount: "Account", category: "Account" }), "Account");
+});

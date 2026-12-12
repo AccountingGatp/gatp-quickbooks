@@ -146,3 +146,12 @@ test("negative adjustment lines keep their signs and invoice total", () => {
   const body = entityDef("invoices").build(rows, context()).body;
   assert.equal(body.Line.reduce((n: number, l: any) => n + l.Amount, 0), 128.75);
 });
+
+test("shared memo and description are not duplicated in statement notes", () => {
+  const v = { date: "2026-11-01", type: "Expense", amount: "50", category: "Supplies", description: "Office supplies", memo: "Office supplies" };
+  for (const [key, account] of [["bank-statement", { bankAccount: "Bank", amount: "-50" }], ["card-statement", { ccAccount: "Card" }]] as const) {
+    const body = entityDef(key).build([{ ...v, ...account }], context()).body;
+    assert.equal(body.PrivateNote, "Office supplies");
+    assert.equal(body.Line[0].Description, "Office supplies");
+  }
+});

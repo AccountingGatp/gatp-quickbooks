@@ -227,7 +227,7 @@ function bankStatement(rows: Vals[], c: BuildCtx): Built {
   // the money direction wins: money in is never an expense, money out is never a deposit
   if (type === "Expense" && n > 0) type = "Deposit";
   if (type === "Deposit" && n < 0) type = "Expense";
-  const memo = [v.description, v.memo].filter(Boolean).join(" — ").slice(0, 4000) || undefined;
+  const memo = [...new Set([v.description, v.memo].filter(Boolean))].join(" — ").slice(0, 4000) || undefined;
   const base = clean({ TxnDate: v.date, PrivateNote: memo, DepartmentRef: R_(ref(c, "Department", v.location)) });
   if (type === "Transfer") {
     const [from, to] = n < 0 ? [bank, cat] : [cat, bank];
@@ -277,7 +277,7 @@ function cardStatement(rows: Vals[], c: BuildCtx): Built {
   const catType = cat ? c.r.accountType(cat.value) : "";
   if (!type) type = n < 0 && catType === "Bank" ? "Transfer" : n < 0 ? "CreditCardCredit" : "Expense";
   if (type === "Expense" && n < 0) type = "CreditCardCredit";
-  const memo = [v.description, v.memo].filter(Boolean).join(" — ").slice(0, 4000) || undefined;
+  const memo = [...new Set([v.description, v.memo].filter(Boolean))].join(" — ").slice(0, 4000) || undefined;
   const base = clean({ TxnDate: v.date, PrivateNote: memo, DepartmentRef: R_(ref(c, "Department", v.location)) });
   if (type === "Transfer") {
     const bank = ref(c, "Account", v.bankAccount) || cat;
