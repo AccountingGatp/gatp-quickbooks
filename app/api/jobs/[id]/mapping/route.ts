@@ -24,7 +24,7 @@ export const PUT = route(async (req: Request, { params }: P) => {
   if (!["mapping", "review"].includes(job.status) && !nothingPosted) throw new Error("Part of this import is already in QuickBooks, so its columns can no longer change. Fix rows in the grid instead.");
   const body = (await req.json()) as { mapping: Record<string, string | null>; fixed?: Record<string, string>; flipSign?: boolean; settings?: Partial<ImportSettings>; entity?: string };
   const def = entityDef(body.entity || job.entity);
-  if (job.operation === "update" && !UPDATE_TYPES[def.key]) throw new Error("Update existing supports Invoices and Credit memos only.");
+  if (job.operation === "update" && !UPDATE_TYPES[def.key]) throw new Error("This transaction type does not support modification.");
   const headers = new Set(job.headers || []);
   const mapping: Record<string, string | null> = {};
   for (const f of def.fields) { const h = body.mapping?.[f.key]; mapping[f.key] = h && headers.has(h) ? h : null; }

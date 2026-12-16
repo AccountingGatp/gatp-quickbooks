@@ -234,3 +234,21 @@ test("invoice replacement recovers a lost response with the original saved paylo
   assert.equal(result.counts.posted, 1); assert.equal(created, 0);
   assert.equal(R.docs[0].original.Line[0].Amount, 10); assert.equal(apiCalls, 2);
 });
+
+test("paid invoice post and undo never send read-only payment links or change the total", async () => {
+  await updateRows();
+  const original = updateRecords[0];
+  original.Balance = 0;
+  original.LinkedTxn = [{ TxnId: "99", TxnType: "Payment" }];
+  R.docs[0].values.amount = "10";
+  R.docs[0].values.description = "Corrected service";
+  const result = await postChunk(String(id), "Tester");
+  assert.equal(result.counts.posted, 1);
+  const sent = updatedOps[0][0].body;
+  assert.equal(sent.sparse, true); assert.equal(sent.Line[0].Id, "1");
+  assert.equal(sent.Line[0].Amount, 10); assert.equal(sent.LinkedTxn, undefined);
+  assert.deepEqual(R.docs[0].original.LinkedTxn, original.LinkedTxn);
+  assert.equal((await rollbackChunk(String(id), "Tester")).status, "rolled_back");
+  assert.equal(updatedOps[1][0].body.sparse, true);
+  assert.equal(updatedOps[1][0].body.LinkedTxn, undefined);
+});

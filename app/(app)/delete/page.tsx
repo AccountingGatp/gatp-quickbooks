@@ -22,11 +22,11 @@ export default function DeletePage() {
   async function search(v: SearchValues) {
     setBusy(true); setFound(null); setRun(null);
     try {
-      let start: number | null = 1;
+      let cursor: { start: number; refOffset: number } | null = { start: 1, refOffset: 0 };
       const items: any[] = [], recs: any[] = [];
-      while (start && items.length < 10_000) {
-        const r: any = await api("/api/export/search", { json: { type: v.type, dateField: v.dateField, from: v.from, to: v.to, refs: refsList(v.refs), start, mode: "delete" } });
-        items.push(...r.items); recs.push(...r.backup); start = r.next;
+      while (cursor && items.length < 10_000) {
+        const r: any = await api("/api/export/search", { json: { type: v.type, dateField: v.dateField, from: v.from, to: v.to, refs: refsList(v.refs), cursor, mode: "delete" } });
+        items.push(...r.items); recs.push(...r.backup); cursor = r.next;
       }
       setFound({ v, items, recs }); setSel(new Set(items.map((i) => i.id)));
     } catch (e) { toast("error", (e as Error).message); } finally { setBusy(false); }

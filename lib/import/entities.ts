@@ -5,6 +5,7 @@ import type { EntityGroup, FieldDef, ImportSettings, Issue, RefKind } from "../t
 import type { Resolver, Ref } from "./resolver";
 import { linkedPaymentLines } from "./deposit-links";
 import { buildLinkedDepositLine, hasDepositLink, type DepositSource } from "./linked-deposits";
+import { UPDATE_TYPES } from "./updates";
 import { ENTITY_LABELS } from "../terminology";
 
 export type Vals = Record<string, string>;
@@ -14,6 +15,7 @@ export type BuildCtx = {
   r: Resolver;
   settings: ImportSettings;
   flip: boolean;
+  update?: boolean;
   docs: Map<string, { id: string; party?: string }[]>; // "Bill|NUMBER" -> existing bills
   openBills?: Map<string, OpenBill[]>; // vendor id -> unpaid bills (for bank lines that pay a bill)
   usedBills?: Set<string>; // bills already paid by an earlier line of the same file
@@ -154,7 +156,7 @@ const EXP_LINES = [
   L(N("amount", "Expense Line Amount", ["Line Amount", "Amount", "Product/Service Amount", "Total"])),
   L(R("item", "Product/Service", "Item", ["Item", "Product", "Service", "Item Name"])),
   L(N("qty", "Product/Service Quantity", ["Qty", "Quantity", "Line Qty"])),
-  L(N("rate", "Product/Service Rate", ["Rate", "Unit Price", "Price", "Cost"])),
+  L(N("rate", "Product/Service Rate", ["Rate", "Unit Price", "Price", "Cost", "Line Rate"])),
   L(CLASS),
   L(R("billableCustomer", "Billable Customer", "Customer", ["Customer/Project", "Line Customer"])),
 ];
@@ -387,7 +389,7 @@ export const ENTITIES: EntityDef[] = [
     description: "Checks written from a bank account. Rows with the same check number become one check.",
     fields: [
       T("docNumber", "Check no", ["Check Number", "Check #", "Cheque No"], { max: 21 }),
-      R("account", "Bank Account", "Account", ["Account", "Bank"], { required: true, accountTypes: ["Bank"] }),
+      R("account", "Bank Account", "Account", ["Account", "Bank", "Payment Account"], { required: true, accountTypes: ["Bank"] }),
       R("payee", "Payee", "Name", ["Vendor", "Name", "Pay to the order of"]),
       D("date", "Payment Date", ["Date", "Check Date"], { required: true }),
       T("address1", "Mailing Address Line 1", ["Mailing Address"]), MEMO, LOCATION, ...EXP_LINES,
@@ -403,7 +405,7 @@ export const ENTITIES: EntityDef[] = [
     description: "Refunds and credits received on a credit card.",
     fields: [
       T("docNumber", "Ref No", ["Reference No"], { max: 21 }),
-      R("account", "Account", "Account", ["Credit Card Account", "Card Account"], { required: true, accountTypes: ["Credit Card"] }),
+      R("account", "Account", "Account", ["Credit Card Account", "Card Account", "Payment Account"], { required: true, accountTypes: ["Credit Card"] }),
       R("payee", "Payee", "Name", ["Vendor", "Name"]), MEMO,
       D("date", "Payment Date", ["Date"], { required: true }), LOCATION, ...EXP_LINES,
     ],
@@ -433,12 +435,12 @@ export const ENTITIES: EntityDef[] = [
       R("cashBackAccount", "Cash Back Account", "Account", ["Cashback Account"], { accountTypes: ["Bank", "Other Current Asset"], help: "Required only when cash back is supplied." }),
       T("cashBackMemo", "Cash Back Memo", ["Cashback Memo"]),
       N("cashBackAmount", "Cash Back Amount", ["Cashback Amount"]),
-      T("qboId", "QB ID", ["QbId", "QuickBooks ID", "QuickBooks Id"], { help: "Existing record ID; leave blank for new deposits. Deposit updates are not supported." }),
+      T("qboId", "QB ID", ["QbId", "QuickBooks ID", "QuickBooks Id"], { help: "Existing record ID; required for deposit modifications. Leave blank for new deposits." }),
       MEMO, LOCATION, ...CURRENCY,
     ],
     build: (rows, c) => {
       const v = rows[0];
-      if (rows.some(x=>x.qboId)) throw new Error("QB ID is for existing records. Leave blank to create a new deposit.");
+      if (!c.update && rows.some(x=>x.qboId)) throw new Error("QB ID is for existing records. Leave blank to create a new deposit.");
       const cashAmount = num(v.cashBackAmount) ?? 0;
       if (!Number.isFinite(cashAmount) || cashAmount < 0) throw new Error("Cash Back Amount must be nonnegative.");
       if (cashAmount > 0 && !v.cashBackAccount) throw new Error("Cash Back Account is required when cash back is supplied.");
@@ -857,12 +859,12 @@ function journal(key: string, label: string, sheets: string[], tb: boolean): Ent
       T("docNumber", tb ? "Trial Balance No" : "Journal No", ["Journal Number", "Entry No", "JE No", "Ref No"], { max: 21 }),
       D("date", tb ? "Date" : "Journal Date", ["Date", "Entry Date"], { required: true }),
       MEMO,
-      L(R("account", "Account", "Account", ["Account Name", "GL Account"], { required: true })),
+      L(R("account", "Account", "Account", ["Account Name", "GL Account", "Line Account"], { required: true })),
       L(N("amount", tb ? "Amount(credit or debit)" : "Amount", ["Amount", "Net Amount"], { required: "one-of" })),
       L(N("debit", "Debit", ["Debit Amount", "Debits"], { required: "one-of" })),
       L(N("credit", "Credit", ["Credit Amount", "Credits"], { required: "one-of" })),
       L(T("description", "Description", ["Line Description", "Line Memo"], { max: 4000 })),
-      L(R("payee", "Name", "Name", ["Customer/Vendor", "Entity"])),
+      L(R("payee", "Name", "Name", ["Customer/Vendor", "Entity", "Line Name"])),
       L(R("location", "Location", "Department")), L(CLASS),
       ...CURRENCY, B("adjustment", "Is Adjustment", ["Adjusting", "Adjusting Entry"]),
     ],
@@ -897,7 +899,17 @@ function journal(key: string, label: string, sheets: string[], tb: boolean): Ent
   };
 }
 
-for (const def of ENTITIES) if (ENTITY_LABELS[def.key]) def.label = ENTITY_LABELS[def.key];
+for (const def of ENTITIES) {
+  if (ENTITY_LABELS[def.key]) def.label = ENTITY_LABELS[def.key];
+  if (UPDATE_TYPES[def.key]) {
+    if (!def.fields.some(f => f.key === "qboId")) def.fields.push(T("qboId", "QuickBooks ID", ["Id", "QB ID", "Txn ID", "Transaction ID"]));
+    if (!def.fields.some(f => f.key === "syncToken")) def.fields.push(T("syncToken", "SyncToken", ["Sync Token"]));
+    const id = def.fields.find(f => f.key === "qboId")!;
+    id.aliases = [...new Set([...(id.aliases || []), "Id"])];
+    const doc = def.fields.find(f => f.key === "docNumber");
+    if (doc) doc.aliases = [...new Set([...(doc.aliases || []), "Number", "Doc Number"])];
+  }
+}
 export const ENTITY = new Map(ENTITIES.map((e) => [e.key, e]));
 export function entityDef(key: string) {
   const e = ENTITY.get(key);

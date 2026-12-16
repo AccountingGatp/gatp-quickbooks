@@ -30,7 +30,7 @@ export const GET = route(async (req: Request) => {
 export const POST = route(async (req: Request) => {
   const { session, company } = await requireCompany();
   const { entity, fileName, sheetName, headers, notes, operation = "create" } = await req.json();
-  if (!["create", "update"].includes(operation) || (operation === "update" && !UPDATE_TYPES[entity])) throw new Error("Update existing currently supports Invoices and Credit memos.");
+  if (!["create", "update"].includes(operation) || (operation === "update" && !UPDATE_TYPES[entity])) throw new Error("This transaction type does not support modification.");
   const unsupported = unsupportedSheetAction(String(sheetName || ""), entity, operation);
   if (unsupported) throw new Error(unsupported);
   const def = entityDef(String(entity));

@@ -12,19 +12,20 @@ export default function ExportPage() {
   const [co, setCo] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<{ v: SearchValues; rows: any[]; items: any[]; loaded: number; more: boolean } | null>(null);
+  const [page, setPage] = useState(0);
   const [fmt, setFmt] = useState<"xlsx" | "csv">("xlsx");
   useEffect(() => { api("/api/companies").then((r) => setCo(r.companies.find((c: any) => c.realmId === r.active)?.name || "")); }, []);
 
   async function run(v: SearchValues) {
-    setBusy(true); setRes({ v, rows: [], items: [], loaded: 0, more: true });
+    setPage(0); setBusy(true); setRes({ v, rows: [], items: [], loaded: 0, more: true });
     try {
-      let start: number | null = 1;
+      let cursor: { start: number; refOffset: number } | null = { start: 1, refOffset: 0 };
       const rows: any[] = [], items: any[] = [];
-      while (start) {
-        const r: any = await api("/api/export/search", { json: { type: v.type, dateField: v.dateField, from: v.from, to: v.to, refs: refsList(v.refs), start } });
+      while (cursor) {
+        const r: any = await api("/api/export/search", { json: { type: v.type, dateField: v.dateField, from: v.from, to: v.to, refs: refsList(v.refs), cursor } });
         rows.push(...r.rows); items.push(...r.items);
         setRes({ v, rows: [...rows], items: [...items], loaded: items.length, more: !!r.next });
-        start = r.next;
+        cursor = r.next;
         if (items.length >= 100_000) break;
       }
     } catch (e) { toast("error", (e as Error).message); } finally { setBusy(false); }
@@ -62,12 +63,16 @@ export default function ExportPage() {
               <table className="ledger-grid w-full">
                 <thead><tr><th className="!p-0" /><th>Date</th><th>Type</th><th>No.</th><th>Name</th><th className="text-right">Total</th><th>Memo</th></tr></thead>
                 <tbody>
-                  {res.items.slice(0, 300).map((it) => (
+                  {res.items.slice(page * 500, (page + 1) * 500).map((it) => (
                     <tr key={it.id}><td className="rail bg-rule" /><td className="num">{usDate(it.date)}</td><td>{it.kind}</td><td>{it.number}</td><td className="max-w-[260px] truncate">{it.name}</td><td className="num text-right">{money(it.total)}</td><td className="max-w-[320px] truncate text-ink-3">{it.memo}</td></tr>
                   ))}
                 </tbody>
               </table>
-              {res.items.length > 300 && <p className="px-4 py-2.5 text-[12.5px] text-ink-3">Showing the first 300. The download has all {res.items.length.toLocaleString()}.</p>}
+              {res.items.length > 500 && <div className="flex items-center justify-between gap-3 px-4 py-2.5 text-[12.5px] text-ink-3">
+                <Button size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Button>
+                <span>Showing {page * 500 + 1}–{Math.min((page + 1) * 500, res.items.length)} of {res.items.length.toLocaleString()}. Download includes all.</span>
+                <Button size="sm" disabled={(page + 1) * 500 >= res.items.length} onClick={() => setPage(p => p + 1)}>Next</Button>
+              </div>}
             </div>
           )}
         </Panel>

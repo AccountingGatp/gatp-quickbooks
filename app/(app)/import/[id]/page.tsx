@@ -221,7 +221,7 @@ export default function ImportJob({ params }: { params: Promise<{ id: string }> 
       </div>
 
       <div className="import-workspace"><ImportSteps step={step} done={finished} /><div className="min-w-0">
-      {job.operation === "update" && <Notice tone="amber">Update existing records in <b>{job.companyName}</b>. Every product/service line of a matched invoice or credit memo is replaced by this file. Existing IDs are preserved; paid/applied, taxable and complex records are blocked. Undo restores the saved original if no one has edited it since.</Notice>}
+      {job.operation === "update" && <Notice tone="amber">Update existing records in <b>{job.companyName}</b>. Include all transaction lines. Existing IDs are preserved. Paid and partially paid invoices retain their payment links; invoice totals and line counts must stay unchanged. Other linked, taxable and complex records may be blocked. Undo restores the saved original if no one has edited it since.</Notice>}
       {/* step 2: columns */}
       {(st === "mapping" || remap) && initial && (
         <Mapping cat={job.operation === "update" ? CAT.filter((e) => ["invoices", "credit-memos"].includes(e.key)) : CAT} headers={job.headers} samples={samples} notice={regNotice} initial={withTitle(remap && job.mapping ? { entity: job.entity, mapping: job.mapping, fixed: job.fixed || {}, flipSign: !!job.flipSign, settings: { ...DEFAULT_SETTINGS, ...job.settings } } : initial)}
@@ -315,7 +315,7 @@ export default function ImportJob({ params }: { params: Promise<{ id: string }> 
           <div className="text-[16px] font-semibold text-ink">{job.companyName}</div>
         </div>
         <ul className="space-y-1.5">
-          <li><b className="num">{plural(c.ready, "row")}</b> will be {job.operation === "update" ? "used to replace existing product/service lines" : "posted"}{def.isList ? ` as new ${def.label.toLowerCase()}` : ""}.</li>
+          <li><b className="num">{plural(c.ready, "row")}</b> will be {job.operation === "update" ? "used to modify existing transactions" : "posted"}{def.isList ? ` as new ${def.label.toLowerCase()}` : ""}.</li>
           {c.error > 0 && <li className="text-amber">{c.error === 1 ? "1 row with problems is" : `${c.error.toLocaleString()} rows with problems are`} left out.</li>}
           {c.skipped > 0 && <li className="text-ink-3">{c.skipped === 1 ? "1 row is" : `${c.skipped.toLocaleString()} rows are`} left out on purpose (including possible duplicates).</li>}
           {c.warning > 0 && <li className="text-amber">{c.warning === 1 ? "1 row has a warning" : `${c.warning.toLocaleString()} rows have warnings`}; see the Warnings tab.</li>}

@@ -1,12 +1,13 @@
 import { query, escapeQ } from "../qbo/client";
-import { UPDATE_TYPES } from "./updates";
+import { UPDATE_TYPES, ID_ONLY_UPDATE } from "./updates";
 import type { Vals } from "./entities";
 
 export async function loadUpdateTargets(realmId: string, entity: string, values: Vals[]) {
   const type = UPDATE_TYPES[entity];
-  if (!type) throw new Error("Update existing supports Invoices and Credit memos only.");
+  if (!type) throw new Error("This transaction type does not support modification.");
   const out = new Map<string, any>();
   for (const field of ["qboId", "docNumber"] as const) {
+    if (field === "docNumber" && ID_ONLY_UPDATE.has(type)) continue;
     const ids = [...new Set(values.filter((v) => field === "qboId" || !v.qboId).map((v) => v[field]).filter(Boolean))].filter((id) => field !== "qboId" || /^\d+$/.test(id));
     for (let i = 0; i < ids.length; i += 40) {
       const rows = (await query(realmId, `select * from ${type} where ${field === "qboId" ? "Id" : "DocNumber"} IN (${ids.slice(i, i + 40).map((id) => `'${escapeQ(id)}'`).join(",")}) maxresults 1000`))[type] || [];

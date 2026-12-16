@@ -82,7 +82,7 @@ export default function ImportStart() {
   }
 
   const sheetOperation = (s: Sheet) => modificationSheet(s.name) ? "update" : operation;
-  const blockedFor = (s: Sheet) => unsupportedSheetAction(s.name, s.choice, sheetOperation(s)) || (sheetOperation(s) === "update" && !UPDATE_TYPES[s.choice] ? "Update existing supports Invoices and Credit memos only." : null);
+  const blockedFor = (s: Sheet) => unsupportedSheetAction(s.name, s.choice, sheetOperation(s)) || (sheetOperation(s) === "update" && !UPDATE_TYPES[s.choice] ? "This transaction type does not support modification." : null);
 
   async function start(s: Sheet) {
     const blocked = blockedFor(s);
@@ -126,7 +126,7 @@ export default function ImportStart() {
           </select>
         </label>
       </div>
-      {operation === "update" && <p className="mb-5 rounded-md border border-amber-line bg-amber-soft p-3 text-[13px]">Modify supports Invoices and Credit Memos only. Include all product/service lines. Paid, applied, taxed and complex records are blocked.</p>}
+      {operation === "update" && <p className="mb-5 rounded-md border border-amber-line bg-amber-soft p-3 text-[13px]">Use an exported QuickBooks ID and include all transaction lines. Paid and partially paid invoices may be edited without changing their total or line count. Linked payment allocations and unsupported complex records are protected.</p>}
       <div className="import-workspace">
         <ImportSteps step={1} />
         <div className="min-w-0">

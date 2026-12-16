@@ -17,7 +17,7 @@ import { Resolver, norm } from "./resolver";
 import { fillGroup, jobSettings, loadOpenBills, paysBills, recount, refKinds, validateJob } from "./validate";
 import type { CreatedRef, JobDoc, ListKind, RowDoc } from "../types";
 import { loadPaymentLinks } from "./payment-links";
-import { prepareUpdate, restoreUpdate } from "./updates";
+import { prepareUpdate, restoreUpdate, ID_ONLY_UPDATE } from "./updates";
 import { loadUpdateTargets, targetsFor } from "./update-targets";
 
 const LOCK_MS = 300_000;
@@ -164,7 +164,7 @@ export async function postChunk(jobId: string, user: string, budgetMs = 40_000):
     const byGroup = new Map<string, RowDoc[]>();
     for (const row of all) byGroup.set(row.group, [...(byGroup.get(row.group) || []), row]);
     const postable = [...byGroup.entries()].filter(([, rows]) => rows.every((x) => x.status === "ready"));
-    const ctx: BuildCtx = { r, settings, flip: !!job.flipSign, docs: new Map() };
+    const ctx: BuildCtx = { r, settings, flip: !!job.flipSign, update: job.operation === "update", docs: new Map() };
     await loadPaymentLinks(job.realmId, postable.flatMap(([, rows]) => rows.map((x) => x.values)), ctx);
     const targets = job.operation === "update" ? await loadUpdateTargets(job.realmId, def.key, postable.flatMap(([, rows]) => rows.map((x) => x.values))) : [];
     const usedTargets = new Set<string>();
@@ -202,6 +202,7 @@ export async function postChunk(jobId: string, user: string, budgetMs = 40_000):
           }
           const built = def.build(fillGroup(def, rows.map((x) => x.values)), ctx);
           if (job.operation === "update") {
+            if (ID_ONLY_UPDATE.has(built.entity) && !rows[0].values.qboId) throw new Error("This transaction type requires an exported QuickBooks ID.");
             const u = prepareUpdate(built, targetsFor(targets, rows[0].values), rows[0].target, rows[0].values.syncToken);
             if (!rows[0].target) throw new Error("Check and review the update target before posting.");
             if (usedTargets.has(u.target.id)) throw new Error("The same QuickBooks record is targeted more than once in this file.");
@@ -267,7 +268,7 @@ export async function rollbackChunk(jobId: string, user: string, budgetMs = 40_0
       const part = list.slice(i, i + 30);
       if (job.operation === "update" && part.some((x) => !x.original || x.syncToken == null)) throw new Error("The update backup or returned version is missing. Restore this record manually; automatic deletion is blocked.");
       const run = async (items: typeof part) => batch(job.realmId, items.map((x, j) => x.original
-        ? { bId: String(j), operation: "update" as const, entity: x.type, body: restoreUpdate(x.original, x.id, x.syncToken!) }
+        ? { bId: String(j), operation: "update" as const, entity: x.type, body: restoreUpdate(x.original, x.id, x.syncToken!, x.type) }
         : LIST_TYPES.has(x.type)
         ? { bId: String(j), operation: "update" as const, entity: x.type, body: { Id: x.id, SyncToken: x.syncToken || "0", sparse: true, Active: false } }
         : { bId: String(j), operation: "delete" as const, entity: x.type, body: { Id: x.id, SyncToken: x.syncToken || "0" } }));

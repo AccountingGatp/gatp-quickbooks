@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { entityDef, type BuildCtx } from "../lib/import/entities";
 import { Resolver } from "../lib/import/resolver";
 import { DEFAULT_SETTINGS } from "../lib/types";
-import { prepareUpdate, restoreUpdate } from "../lib/import/updates";
+import { prepareUpdate, restoreUpdate, UPDATE_TYPES } from "../lib/import/updates";
 import { groupKey, unsupportedSheetAction } from "../lib/import/grouping";
 import { autoMap } from "../lib/import/automap";
 import { flatten } from "../lib/export";
@@ -74,7 +74,8 @@ test("bulk update holds paid, applied, taxed and complex documents", () => {
 test("modification sheets require explicit update mode and conversion stays blocked", () => {
   assert(unsupportedSheetAction("Modify - Invoices", "invoices", "create"));
   assert.equal(unsupportedSheetAction("Modify - Invoices", "invoices", "update"), null);
-  assert(unsupportedSheetAction("Modify - Bills", "bills", "update"));
+  assert.equal(unsupportedSheetAction("Modify - Bills", "bills", "update"), null);
+  assert(unsupportedSheetAction("Modify - Bank Statement", "bank-statement", "update"));
   assert(unsupportedSheetAction("Type Chg - Inv to CN", "credit-memos", "update"));
 });
 
@@ -86,4 +87,63 @@ test("exported invoices retain version and line columns that map back into updat
   assert.equal(mapping.customer, "Customer"); assert.equal(mapping.item, "Line Product/Service");
   assert.equal(mapping.amount, "Line Amount");
   assert.equal(groupKey(def, { qboId: "45", customer: "C" }, 0), groupKey(def, { qboId: "45", customer: "C" }, 1));
+});
+
+test("paid and partially paid invoices keep links, balance, line IDs and original for undo", () => {
+  const paid = { ...original, Balance: 0, LinkedTxn: [{ TxnId: "60", TxnType: "Payment" }] };
+  for (const Balance of [0, 40]) {
+    const before = { ...paid, Balance };
+    const changed = { ...built, body: { ...built.body, PrivateNote: "New memo", Line: [{ ...built.body.Line[0], Amount: 100, Description: "New description" }] } };
+    const u = prepareUpdate(changed, [before]);
+    assert.equal(u.body.sparse, true);
+    assert.equal(u.body.Line[0].Id, "1");
+    assert.equal(u.body.Line[0].Description, "New description");
+    assert.equal(u.body.LinkedTxn, undefined);
+    assert.equal(u.body.Balance, undefined);
+    assert.equal(u.body.CustomerRef, undefined);
+    // Simulate QBO sparse semantics: untouched server-managed payment links and balance survive.
+    const after = { ...before, ...u.body };
+    assert.deepEqual(after.LinkedTxn, before.LinkedTxn);
+    assert.equal(after.Balance, Balance);
+    const undo = restoreUpdate(u.before, "45", "4", "Invoice");
+    assert.equal(undo.sparse, true);
+    assert.equal(undo.LinkedTxn, undefined);
+    assert.equal(undo.Line[0].Id, "1");
+    assert.equal(undo.PrivateNote, "Keep this");
+    assert.throws(() => prepareUpdate(built, [before]), /same total/);
+  }
+});
+test("all enabled modification types expose identity and version mapping", () => {
+  for (const key of Object.keys(UPDATE_TYPES)) {
+    const def = entityDef(key);
+    const mapping = autoMap(def.fields, ["Id", "SyncToken"]);
+    assert.equal(mapping.qboId, "Id", key);
+    assert.equal(mapping.syncToken, "SyncToken", key);
+  }
+});
+test("expense/check/card credit cannot be confused; bill and journal lines update safely", () => {
+  const l = { DetailType: "AccountBasedExpenseLineDetail", Amount: 80 };
+  const purchase = { Id: "9", SyncToken: "1", AccountRef: { value: "1" }, EntityRef: { value: "V", type: "Vendor" }, PaymentType: "Check", Line: [l] };
+  const b = { entity: "Purchase", label: "Check", body: { PaymentType: "Check", AccountRef: purchase.AccountRef, EntityRef: purchase.EntityRef, Line: [{ ...l, Amount: 90 }] } };
+  assert.equal(prepareUpdate(b, [purchase]).body.Line[0].Amount, 90);
+  assert.throws(() => prepareUpdate(b, [{ ...purchase, PaymentType: "Cash" }]), /never creates/);
+  assert.throws(() => prepareUpdate(b, [{ ...purchase, Credit: true }]), /never creates/);
+  const bill = { Id: "11", SyncToken: "0", VendorRef: { value: "V" }, TotalAmt: 80, Balance: 80, Line: [l] };
+  const bb = { entity: "Bill", label: "Bill", body: { VendorRef: bill.VendorRef, Line: [l] } };
+  assert.equal(prepareUpdate(bb, [bill]).body.Id, "11");
+  assert.throws(() => prepareUpdate(bb, [{ ...bill, Balance: 40 }]), /blocked/);
+  const lines = [{ DetailType: "JournalEntryLineDetail", Amount: 20, JournalEntryLineDetail: { PostingType: "Debit" } }, { DetailType: "JournalEntryLineDetail", Amount: 20, JournalEntryLineDetail: { PostingType: "Credit" } }];
+  assert.equal(prepareUpdate({ entity: "JournalEntry", label: "JE", body: { Line: lines } }, [{ Id: "13", SyncToken: "1", Line: lines }]).body.Line.length, 2);
+});
+test("payment updates preserve allocations and reject edited totals or links", () => {
+  for (const type of ["Payment", "BillPayment"]) {
+    const before = { Id: "9", SyncToken: "2", TotalAmt: 40, PrivateNote: "old", Line: [{ Amount: 40, LinkedTxn: [{ TxnId: "7", TxnType: type === "Payment" ? "Invoice" : "Bill" }] }] };
+    const b = { entity: type, label: type, body: { TotalAmt: 40, PrivateNote: "new", Line: before.Line } };
+    const u = prepareUpdate(b, [before]);
+    assert.equal(u.body.sparse, type === "Payment");
+    assert.deepEqual(u.body.Line, type === "Payment" ? undefined : before.Line);
+    assert.equal(u.body.TotalAmt, before.TotalAmt);
+    assert.deepEqual(restoreUpdate(before, "9", "3", type).Line, type === "Payment" ? undefined : before.Line);
+    assert.throws(() => prepareUpdate({ ...b, body: { ...b.body, TotalAmt: 41 } }, [before]), /allocations/);
+  }
 });

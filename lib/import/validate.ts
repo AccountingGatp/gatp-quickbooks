@@ -10,7 +10,7 @@ import { DEFAULT_SETTINGS, type Counts, type ImportSettings, type Issue, type Jo
 import { groupKey, inheritIdentity, headerIssues, unsupportedSheetAction } from "./grouping";
 import { dupKey, DOC_TYPES } from "./duplicates";
 import { loadPaymentLinks } from "./payment-links";
-import { prepareUpdate } from "./updates";
+import { prepareUpdate, ID_ONLY_UPDATE } from "./updates";
 import { loadUpdateTargets, targetsFor } from "./update-targets";
 import { importSettings, isZeroTransaction } from "./settings";
 export { groupKey } from "./grouping";
@@ -189,7 +189,7 @@ export async function validateJob(jobId: string, only?: Set<string>, alreadyLock
     : [];
 
   // 2. per-group checks
-  const ctx: BuildCtx = { r, settings, flip: !!job.flipSign, docs: new Map() };
+  const ctx: BuildCtx = { r, settings, flip: !!job.flipSign, update: job.operation === "update", docs: new Map() };
   const docNeeds = new Map<string, Set<string>>();
   const built = new Map<string, { entity: string; body: any; error?: string }>();
   const ruleHits = new Map<string, number>();
@@ -291,12 +291,13 @@ export async function validateJob(jobId: string, only?: Set<string>, alreadyLock
     try {
       const b = def.build(vals, ctx);
       if (job.operation === "update") {
-        if (!vals[0].qboId && !vals[0].docNumber) throw new Error("Update existing needs a QuickBooks ID or document number and customer.");
+        if (ID_ONLY_UPDATE.has(b.entity) && !vals[0].qboId) throw new Error("This transaction type requires an exported QuickBooks ID.");
+        if (!vals[0].qboId && !vals[0].docNumber) throw new Error("Update existing needs a QuickBooks ID or unique document number.");
         const u = prepareUpdate(b, targetsFor(targets, vals[0]), live[0].row.target, vals[0].syncToken);
         if (usedTargets.has(u.target.id)) throw new Error("This file targets the same existing record more than once. Keep all its lines together with the same document number and customer.");
         usedTargets.add(u.target.id);
         for (const p of live) p.row.target = u.target;
-        live[0].issues.push({ level: "warning", msg: `Updates existing ${b.entity} ${u.target.id}; replaces all product/service lines. Include the complete transaction in the file.` });
+        live[0].issues.push({ level: "warning", msg: `Updates existing ${b.entity} ${u.target.id}; Include every transaction line. Linked payment details are preserved; unsupported changes are blocked.` });
       }
       built.set(g, b);
     } catch (e) {

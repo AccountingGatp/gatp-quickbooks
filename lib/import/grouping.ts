@@ -37,7 +37,7 @@ export function headerIssues(def: EntityDef, rows: Vals[]): Issue[] {
 }
 
 export function unsupportedSheetAction(name: string, entity?: string, operation?: string): string | null {
-  if (modificationSheet(name) && !(operation === "update" && entity && UPDATE_TYPES[entity])) return "This sheet modifies existing QuickBooks records. Choose Update existing for Invoices or Credit memos; it cannot be posted as new transactions.";
+  if (modificationSheet(name) && !(operation === "update" && entity && UPDATE_TYPES[entity])) return "This sheet modifies existing QuickBooks records. Choose Update existing for a supported transaction type; it cannot be posted as new transactions.";
   if (/^\s*(type\s*chg|type\s*change|convert)\b/i.test(name)) return "This sheet changes invoices to credit notes or credit notes to invoices. Transaction conversion is not supported yet; review and convert the existing records separately.";
   if (/^\s*(inventory\s*adjustments?|budgets?|general\s*ledger)\s*$/i.test(name)) return "This sheet's transaction type is not supported yet. It cannot be imported as another transaction type.";
   return null;

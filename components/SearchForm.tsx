@@ -34,7 +34,7 @@ export function SearchForm({ deletable, busy, onSearch, submitLabel }: { deletab
       <div><Label>To</Label><input type="date" className="field" value={v.to} onChange={(e) => setV({ ...v, to: e.target.value })} /></div>
       <Button variant="primary" type="submit" loading={busy} icon={<Search className="size-4" />}>{submitLabel}</Button>
       <div className="md:col-span-2 xl:col-span-5">
-        <Label hint="optional, one per line or comma separated">Only these {isList ? "names" : "reference numbers"}</Label>
+        <Label hint="optional, one per line or comma separated; automatically paginated">Only these {isList ? "names" : "reference numbers"}</Label>
         <textarea className="field min-h-[38px]" rows={1} value={v.refs} onChange={(e) => setV({ ...v, refs: e.target.value })} placeholder={isList ? "e.g. Staples, Adobe" : "e.g. INV-1001, INV-1002"} />
       </div>
     </form>
