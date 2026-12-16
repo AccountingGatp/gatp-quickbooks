@@ -927,3 +927,9 @@ export function catalog() {
 }
 export type CatalogEntity = ReturnType<typeof catalog>[number];
 
+
+/** Keep upload and mapping screens aligned with the server's update capabilities. */
+export function catalogForOperation(operation?: string): CatalogEntity[] {
+  const all = catalog();
+  return operation === "update" ? all.filter(e => Object.hasOwn(UPDATE_TYPES, e.key)) : all;
+}

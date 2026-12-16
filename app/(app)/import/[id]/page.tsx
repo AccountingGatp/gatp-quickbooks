@@ -5,11 +5,11 @@ import Link from "next/link";
 import * as XLSX from "xlsx";
 import { Check, RefreshCw, Columns3, Download, Undo2, Trash2, Send, AlertTriangle, CheckCircle2, ArrowLeft, EyeOff } from "lucide-react";
 import { Badge, Button, JobStatus, Modal, Progress, Spinner, cx, useToast } from "@/components/ui";
-import { Mapping, type MappingState } from "@/components/import/Mapping";
+import { JobMapping, type MappingState } from "@/components/import/Mapping";
 import { Review } from "@/components/import/Review";
 import { RefLists, accountListId, type Lists } from "@/components/import/RefLists";
 import { api, plural, when } from "@/lib/client";
-import { catalog } from "@/lib/import/entities";
+import { catalog, catalogForOperation } from "@/lib/import/entities";
 import { autoMap, repairStatementMapping } from "@/lib/import/automap";
 import { ImportSteps } from "@/components/import/ImportSteps";
 import { DEFAULT_SETTINGS, type Counts } from "@/lib/types";
@@ -21,6 +21,7 @@ export default function ImportJob({ params }: { params: Promise<{ id: string }> 
   const { id } = use(params);
   const router = useRouter();
   const toast = useToast();
+  const [loadError, setLoadError] = useState("");
   const [job, setJob] = useState<Job | null>(null);
   const [lists, setLists] = useState<Lists>({});
   const [samples, setSamples] = useState<Record<string, unknown>[]>([]);
@@ -41,10 +42,12 @@ export default function ImportJob({ params }: { params: Promise<{ id: string }> 
   }, [id]);
 
   useEffect(() => {
+    setLoadError("");
     (async () => {
       try {
         const j = await reload();
-        const def = CAT.find((e) => e.key === j.entity)!;
+        const def = catalogForOperation(j.operation).find((e) => e.key === j.entity);
+        if (!def) throw new Error("This transaction type is not supported for the selected operation.");
         const kinds = new Set<string>(["Account"]);
         for (const e of CAT) for (const f of e.fields) if (f.type === "ref" && f.ref) (f.ref === "Name" ? ["Vendor", "Customer", "Employee"] : [f.ref]).forEach((k) => kinds.add(k));
         api(`/api/lists?kinds=${[...kinds].join(",")}`).then(setLists).catch((e) => toast("error", "Could not read QuickBooks names: " + e.message));
@@ -59,7 +62,7 @@ export default function ImportJob({ params }: { params: Promise<{ id: string }> 
         }
         st.mapping = repairStatementMapping(st.entity, j.headers, st.mapping);
         setInitial(st); // the register title is applied by withTitle() when the screen is shown
-      } catch (e) { toast("error", (e as Error).message); }
+      } catch (e) { setLoadError((e as Error).message || "Unable to load the import."); }
     })();
   }, [id, reload, toast]);
 
@@ -197,6 +200,7 @@ export default function ImportJob({ params }: { params: Promise<{ id: string }> 
     } catch (e) { toast("error", (e as Error).message); } finally { setBusy(""); }
   }
 
+  if (loadError) return <div className="panel p-6 space-y-3" role="alert"><h1 className="text-lg font-semibold">Could not open this import</h1><p>{loadError}</p><p>No transactions have been posted by opening this page.</p><Button onClick={() => window.location.reload()}>Retry</Button> <Link href={job?.operation === "update" ? "/import?operation=update" : "/import"} className="text-green underline">Return to upload</Link></div>;
   if (!job || !def) return <div className="py-24 text-center"><Spinner className="size-6" /></div>;
   const c: Counts = job.counts;
   const st = job.status as string;
@@ -212,7 +216,7 @@ export default function ImportJob({ params }: { params: Promise<{ id: string }> 
       {/* header */}
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Link href="/import" className="mb-1 inline-flex items-center gap-1 text-[12.5px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />Import</Link>
+          <Link href={job.operation === "update" ? "/import?operation=update" : "/import"} className="mb-1 inline-flex items-center gap-1 text-[12.5px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />Import</Link>
           <h1 className="flex flex-wrap items-center gap-2.5 text-[22px] font-semibold leading-tight">{job.entityLabel} <JobStatus status={st} /></h1>
           <p className="mt-1 text-[13.5px] text-ink-3">
             Into <b className="font-semibold text-ink">{job.companyName}</b>. From {job.fileName}{job.sheetName ? `, sheet “${job.sheetName}”` : ""}. Started by {job.user}, {when(job.createdAt)}.
@@ -224,7 +228,7 @@ export default function ImportJob({ params }: { params: Promise<{ id: string }> 
       {job.operation === "update" && <Notice tone="amber">Update existing records in <b>{job.companyName}</b>. Include all transaction lines. Existing IDs are preserved. Paid and partially paid invoices retain their payment links; invoice totals and line counts must stay unchanged. Other linked, taxable and complex records may be blocked. Undo restores the saved original if no one has edited it since.</Notice>}
       {/* step 2: columns */}
       {(st === "mapping" || remap) && initial && (
-        <Mapping cat={job.operation === "update" ? CAT.filter((e) => ["invoices", "credit-memos"].includes(e.key)) : CAT} headers={job.headers} samples={samples} notice={regNotice} initial={withTitle(remap && job.mapping ? { entity: job.entity, mapping: job.mapping, fixed: job.fixed || {}, flipSign: !!job.flipSign, settings: { ...DEFAULT_SETTINGS, ...job.settings } } : initial)}
+        <JobMapping operation={job.operation} headers={job.headers} samples={samples} notice={regNotice} initial={withTitle(remap && job.mapping ? { entity: job.entity, mapping: job.mapping, fixed: job.fixed || {}, flipSign: !!job.flipSign, settings: { ...DEFAULT_SETTINGS, ...job.settings } } : initial)}
           saved={st === "mapping" ? saved : null} lists={lists} busy={busy === "map"} onSubmit={applyMapping} onCancel={remap ? () => setRemap(false) : undefined} />
       )}
       {(st === "mapping" && !initial) && <div className="py-20 text-center"><Spinner /></div>}

@@ -1,18 +1,41 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { ObjectId } from "mongodb";
+import * as XLSX from "xlsx";
+import { readWorkbook } from "../lib/parse/file";
+import { mappingForType } from "../lib/import/mapping";
 import { DEFAULT_SETTINGS } from "../lib/types";
 
 let job: any, rows: any[], records: any[];
-const match = (r: any, q: any) => Object.entries(q).every(([k, v]) => String(r[k]) === String(v));
+const match = (r: any, q: any) => Object.entries(q).every(([k, v]) => v && typeof v === "object" && "$nin" in v ? !(v.$nin as any[]).includes(r[k]) : String(r[k]) === String(v));
 const R = {
-  find(q: any) { const c = { sort: () => c, toArray: async () => structuredClone(rows.filter((r) => match(r, q))) }; return c; },
+  find(q: any) { const c = { sort: () => c, toArray: async () => structuredClone(rows.filter((r) => match(r, q))), async *[Symbol.asyncIterator]() { yield* rows.filter(r => match(r, q)); } }; return c; },
   async bulkWrite(ops: any[]) { for (const op of ops) { const r = rows.find((r) => String(r._id) === String(op.updateOne.filter._id)); Object.assign(r, op.updateOne.update.$set); for (const k of Object.keys(op.updateOne.update.$unset || {})) delete r[k]; } },
 };
 function replace(path: string, exports: any) { const key = require.resolve(path); require(key); require.cache[key]!.exports = exports; }
-replace("../lib/db", { jobs: async () => ({ findOne: async () => structuredClone(job), updateOne: async (_q: any, u: any) => Object.assign(job, u.$set) }), jobRows: async () => R, companies: async () => ({}), rules: async () => ({}) });
-replace("../lib/qbo/lists", { getList: async (_realm: string, kind: string) => ({ Customer: [{ id: "C", name: "Customer", active: true }], Item: [{ id: "P", name: "Service", active: true }] }[kind] || []) });
-replace("../lib/qbo/client", { escapeQ: (s: string) => s, query: async () => ({ Invoice: structuredClone(records) }) });
+replace("../lib/db", { jobs: async () => ({ findOne: async () => structuredClone(job), updateOne: async (_q: any, u: any) => Object.assign(job, u.$set) }), jobRows: async () => R, companies: async () => ({}), rules: async () => ({}), mappings: async () => ({ updateOne: async () => {} }) });
+const lists: Record<string, any[]> = {
+  Customer: [{ id: "C", name: "Customer", active: true }],
+  Vendor: [{ id: "V", name: "Vendor", active: true }],
+  Item: [{ id: "P", name: "Service", active: true }],
+  Account: [{ id: "B", name: "Bank", type: "Bank", active: true }, { id: "S", name: "Savings", type: "Bank", active: true },
+    { id: "CC", name: "Card", type: "Credit Card", active: true }, { id: "E", name: "Supplies", type: "Expense", active: true }]
+};
+replace("../lib/qbo/lists", { getList: async (_realm: string, kind: string) => lists[kind] || [] });
+replace("../lib/qbo/client", { escapeQ: (s: string) => s, query: async (_realm: string, sql: string) => {
+  const type = sql.match(/from (\w+)/i)![1];
+  if (sql.includes("DocNumber IN") && type === "Bill" && sql.includes("'B1'")) return { Bill: [{ Id: "80", DocNumber: "B1", VendorRef: { value: "V" } }] };
+  if (sql.includes("DocNumber IN") && type === "Invoice" && sql.includes("'I1'")) return { Invoice: [{ Id: "81", DocNumber: "I1", CustomerRef: { value: "C" } }] };
+  return { [type]: structuredClone(records) };
+} });
+function stub(path: string, exports: any) {
+  const key = require.resolve(path);
+  require.cache[key] = { id: key, filename: key, loaded: true, exports } as NodeModule;
+}
+stub("../lib/http", { requireSession: async () => ({name: "Test user"}), route: (fn: any) => fn });
+stub("../lib/jobs", { getJob: async () => structuredClone(job) });
+stub("../lib/audit", { logActivity: async () => {} });
+stub("../lib/import/post", { lockJob: async () => ({ ...structuredClone(job), _id: job._id }), unlockJob: async () => {} });
 const { validateJob } = require("../lib/import/validate") as typeof import("../lib/import/validate");
 
 beforeEach(() => {
@@ -101,3 +124,47 @@ test("Modify refuses individual-line replacement before changing existing record
   job.operation = "update"; job.settings.processEachLine = true;
   await assert.rejects(validateJob(String(job._id)), /Modify requires complete transactions/);
 });
+
+const { catalogForOperation, entityDef } = require("../lib/import/entities") as typeof import("../lib/import/entities");
+const { Resolver } = require("../lib/import/resolver") as typeof import("../lib/import/resolver");
+const { PUT } = require("../app/api/jobs/[id]/mapping/route") as typeof import("../app/api/jobs/[id]/mapping/route");
+
+for (const def of catalogForOperation("update")) {
+  test("Excel → mapping API → validated Modify review: " + def.label, async () => {
+    job.operation = "update"; job.entity = def.key; job.status = "mapping";
+    job.settings.autoCreate = false;
+    const source: Record<string,string> = {
+      qboId: "777", syncToken: "2", docNumber: "D1", date: "2026-11-01", customer: "Customer",
+      vendor: "Vendor", payee: "Vendor", account: def.key === "card-credits" ? "Card" : "Bank",
+      category: "Supplies", item: "Service", amount: "100", from: "Bank", to: "Savings",
+      bankAccount: "Bank", ccAccount: "Card", billNo: "B1", invoiceNo: "I1", memo: "New memo", description: "New description"
+    };
+    const vals = Object.fromEntries(def.fields.filter(f => source[f.key]).map(f => [f.key, source[f.key]]));
+    const input = def.key === "journal-entries" ? [{ ...vals, account: "Supplies" }, { ...vals, account: "Bank", amount: "-100" }] : [vals];
+    const used = def.fields.filter(f => f.key in input[0]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([used.map(f => f.label), ...input.map(v => used.map(f => v[f.key]))]), "Modify");
+    const [sheet] = readWorkbook(XLSX.write(wb, { type: "array", bookType: "xlsx" }), "modify.xlsx");
+    job.headers = sheet.headers;
+    for (const row of sheet.rows) {
+      add({});
+      rows[rows.length-1].raw = Object.fromEntries(sheet.headers.map((h, i) => ["c"+i, row.data[h]]));
+    }
+    // Simulated original using the actual builder, with exact identity, account and payment allocations.
+    const r = new Resolver("sandbox", job.settings);
+    await r.load(["Account","Vendor","Customer","Item"]);
+    const ctx = { r, settings: job.settings, flip: false, update: true, docs: new Map([
+      ["Bill|b1", [{id:"80", party:"V"}]], ["Invoice|i1", [{id:"81", party:"C"}]]
+    ]) };
+    const original = entityDef(def.key).build(input, ctx);
+    records = [{ ...original.body, Id: "777", SyncToken: "2", TotalAmt: 100, Balance: 100, RemainingCredit: 100 }];
+    const mapping = mappingForType(def, sheet.headers);
+    const res: any = await PUT(new Request("http://localhost/api/jobs/test/mapping", {
+      method:"PUT", body: JSON.stringify({entity:def.key, mapping, settings:job.settings})
+    }), { params: Promise.resolve({id:String(job._id)}) });
+    assert.equal(res.counts.ready, input.length, JSON.stringify(rows.map(r => r.issues)));
+    assert.equal(res.counts.error, 0);
+    assert(rows.every(row => row.target?.id === "777" && row.target?.syncToken === "2"));
+    assert.equal(job.status, "review");
+  });
+}

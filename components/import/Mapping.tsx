@@ -5,39 +5,59 @@ import { Badge, Button, Label, Panel, Toggle, cx, useToast } from "@/components/
 import { statementMappingIssue } from "@/lib/import/automap";
 import { api } from "@/lib/client";
 import { assignField, mappingForType } from "@/lib/import/mapping";
-import type { CatalogEntity } from "@/lib/import/entities";
+import { catalogForOperation, type CatalogEntity } from "@/lib/import/entities";
 import { SETTING_LABELS } from "@/lib/terminology";
 import type { ImportSettings } from "@/lib/types";
 import { RefLists, accountListId, type Lists } from "./RefLists";
 
 export type MappingState = { entity: string; mapping: Record<string, string | null>; fixed: Record<string, string>; flipSign: boolean; settings: ImportSettings };
 
-export function Mapping({ cat, headers, samples, initial, saved, lists, busy, onSubmit, onCancel, notice }: {
+type MappingProps = {
   cat: CatalogEntity[]; headers: string[]; samples: Record<string, unknown>[]; initial: MappingState; notice?: React.ReactNode;
   saved: { updatedBy: string; updatedAt: string } | null; lists: Lists; busy: boolean;
   onSubmit: (m: MappingState) => void; onCancel?: () => void;
-}) {
+};
+
+export function JobMapping({ operation, ...props }: Omit<MappingProps, "cat"> & { operation?: string }) {
+  return <Mapping {...props} cat={catalogForOperation(operation)} />;
+}
+
+function UnavailableMapping({ onCancel }: Pick<MappingProps, "onCancel">) {
+  return <Panel title="Transaction type unavailable">
+    <p role="alert">This transaction type is not available for the selected operation. Return to the upload screen and select a supported type. Nothing has been posted.</p>
+    {onCancel && <Button variant="ghost" onClick={onCancel}>Back to Review</Button>}
+  </Panel>;
+}
+
+export function Mapping(props: MappingProps) {
+  const initialDef = props.cat.find(e => e.key === props.initial.entity);
+  if (!initialDef) return <UnavailableMapping onCancel={props.onCancel} />;
+  return <MappingEditor key={props.initial.entity} {...props} initialDef={initialDef} />;
+}
+
+function MappingEditor({ cat, headers, samples, initial, saved, lists, busy, onSubmit, onCancel, notice, initialDef }: MappingProps & { initialDef: CatalogEntity }) {
   const toast = useToast();
-  const [m, setM] = useState<MappingState>(() => ({ ...initial, mapping: mappingForType(cat.find((e) => e.key === initial.entity)!, headers, initial.mapping) }));
+  const [m, setM] = useState<MappingState>(() => ({ ...initial, mapping: mappingForType(initialDef, headers, initial.mapping) }));
   const [matching, setMatching] = useState(false);
   const [matchingSaved, setMatchingSaved] = useState(saved);
   const edited = useRef(false);
   const request = useRef(0);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [preview, setPreview] = useState(false);
-  const def = cat.find((e) => e.key === m.entity)!;
+  const def = cat.find((e) => e.key === m.entity);
   const initKey = JSON.stringify(initial);
   useEffect(() => {
     if (!edited.current) {
-      setM({ ...initial, mapping: mappingForType(cat.find((e) => e.key === initial.entity)!, headers, initial.mapping) });
+      setM({ ...initial, mapping: mappingForType(initialDef, headers, initial.mapping) });
       setMatchingSaved(saved);
     }
   }, [initKey, saved]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { request.current++; }, []);
 
   const changeEntity = async (key: string) => {
+    const d = cat.find((e) => e.key === key);
+    if (!d) return;
     edited.current = true;
-    const d = cat.find((e) => e.key === key)!;
     const token = ++request.current;
     setExpanded({}); setPreview(false); setMatching(true); setMatchingSaved(null);
     setM((prev) => ({ ...prev, entity: key, mapping: mappingForType(d, headers), fixed: {}, flipSign: !!d.sign?.defaultFlip }));
@@ -53,6 +73,7 @@ export function Mapping({ cat, headers, samples, initial, saved, lists, busy, on
     } catch { if (request.current === token) toast("info", "Saved matching could not be loaded. Columns were matched for this type by their titles."); }
     finally { if (request.current === token) setMatching(false); }
   };
+  if (!def) return <UnavailableMapping onCancel={onCancel} />;
   const used = new Set(Object.values(m.mapping).filter(Boolean) as string[]);
   const sample = (h: string) => samples.map((s) => s[h]).filter((v) => v != null && String(v).trim() !== "").slice(0, 3).map(String);
   const missing = def.fields.filter((f) => f.required === true && !m.mapping[f.key] && !m.fixed[f.key]);

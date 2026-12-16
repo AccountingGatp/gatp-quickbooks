@@ -6,7 +6,7 @@ import { FileSpreadsheet, UploadCloud, Link2, Download, Sparkles, ArrowRight, Bu
 import { Badge, Button, Empty, IconChip, JobStatus, PageHeader, Panel, Progress, Spinner, cx, useToast } from "@/components/ui";
 import { ImportSteps } from "@/components/import/ImportSteps";
 import { api, plural, when } from "@/lib/client";
-import { catalog } from "@/lib/import/entities";
+import { catalog, catalogForOperation } from "@/lib/import/entities";
 import { detectEntity } from "@/lib/import/automap";
 import { readWorkbook, type ParsedSheet } from "@/lib/parse/file";
 import { modificationSheet, UPDATE_TYPES } from "@/lib/import/updates";
@@ -43,7 +43,7 @@ export default function ImportStart() {
     const nextOperation = params.get("operation") === "update" ? "update" : "create";
     setOperation(nextOperation);
     const requested = params.get("type");
-    setType(requested && CAT.some((e) => e.key === requested && (nextOperation === "create" || UPDATE_TYPES[e.key])) ? requested : "auto");
+    setType(requested && catalogForOperation(nextOperation).some((e) => e.key === requested) ? requested : "auto");
     setFile(null);
   }, [query]);
 
@@ -109,7 +109,7 @@ export default function ImportStart() {
     </>
   );
 
-  const available = operation === "update" ? CAT.filter((e) => UPDATE_TYPES[e.key]) : CAT;
+  const available = catalogForOperation(operation);
   return (
     <>
       <PageHeader title={operation === "update" ? "Modify transactions" : "Upload files"} sub={<>Select the files you want to upload to <b className="font-semibold text-ink">{company.name}</b>.</>} />
@@ -132,7 +132,7 @@ export default function ImportStart() {
         <div className="min-w-0">
           {recent.length > 0 && <section aria-label="Unprocessed files" className="mb-7 rounded-md border border-green-line bg-green-soft px-6 py-5">
             <p className="mb-4 text-[13px]">There are unprocessed files from your previous uploads. Please select the required file.</p>
-            <div className="flex flex-wrap gap-3">{recent.map((j) => <Link key={j._id} href={`/import/${j._id}`} className="max-w-full rounded-md bg-forest px-3 py-2 text-[12.5px] text-white hover:bg-green" title={`${j.companyName} · ${j.entityLabel}`}><span className="block truncate">{j.fileName || j.entityLabel}</span><span className="mt-1 block text-[10px] text-white/70">{j.entityLabel} · {j.counts.total} rows</span></Link>)}</div>
+            <div className="flex flex-wrap gap-3">{recent.map((j) => <Link key={j._id} href={`/import/${j._id}${j.operation === "update" ? "?operation=update" : ""}`} className="max-w-full rounded-md bg-forest px-3 py-2 text-[12.5px] text-white hover:bg-green" title={`${j.companyName} · ${j.entityLabel}`}><span className="block truncate">{j.fileName || j.entityLabel}</span><span className="mt-1 block text-[10px] text-white/70">{j.entityLabel} · {j.counts.total} rows</span></Link>)}</div>
           </section>}
           <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_260px]">
             <section aria-label="Upload files" className="min-w-0">
