@@ -65,7 +65,7 @@ const dbPath = require.resolve("../lib/db");
 require(dbPath);
 require.cache[dbPath]!.exports = { jobs: async () => J, jobRows: async () => R, postBatches: async () => B, companies: async () => C };
 
-let loseResponse = false, deleteStale = false, verifyBackups = false;
+let loseResponse = false, deleteStale = false, verifyBackups = false, corruptUpdate = "", undoMissing = false;
 const requests = new Map<string, { payload: string; results: any[] }>();
 let created = 0, apiCalls = 0, queryCalls = 0;
 let updateRecords: any[] = [];
@@ -83,13 +83,30 @@ require.cache[clientPath]!.exports = {
     }
     if (ops.some((o) => o.operation === "update")) {
       updatedOps.push(clone(ops));
-      if (!rid) return ops.map((o) => ({ bId: o.bId, ok: !deleteStale, entity: { Id: o.body.Id, SyncToken: "5" }, ...(deleteStale ? { error: "Stale Object Error" } : {}) }));
+      if (!rid) return ops.map((o) => ({ bId: o.bId, ok: !deleteStale && !undoMissing, entity: { Id: o.body.Id, SyncToken: "5" }, ...(undoMissing ? {error:"Record not found"} : deleteStale ? { error: "Stale Object Error" } : {}) }));
       for (const op of ops) assert(B.docs.some((b) => b.groups.some((g: any) => g.original?.Id === op.body.Id)), "update backup must exist before the API mutation");
     }
     assert(rid, "create requests must have a durable request ID");
     const payload = JSON.stringify(ops);
     if (requests.has(rid)) { assert.equal(requests.get(rid)!.payload, payload, "replay must use an identical payload"); return clone(requests.get(rid)!.results); }
-    const results = ops.map((o) => ({ bId: o.bId, ok: true, entity: { Id: o.operation === "update" ? o.body.Id : String(++created), SyncToken: o.operation === "update" ? "4" : "0", TotalAmt: o.body.Amount ?? 10 } }));
+    const results = ops.map((o) => {
+      if (o.operation !== "update") return { bId: o.bId, ok: true, entity: { Id: String(++created), SyncToken: "0", TotalAmt: o.body.Amount ?? 10 } };
+      const old = updateRecords.find(r => r.Id === o.body.Id);
+      const { sparse, ...patch } = o.body;
+      const after = sparse ? {...old, ...clone(patch), SyncToken: "4"} : {...clone(patch), SyncToken: "4"};
+      if (after.Line) {
+        const oldTotal = old.TotalAmt;
+        after.TotalAmt = after.Line.reduce((n: number, l: any) => n + l.Amount, 0);
+        after.Balance = after.TotalAmt - (oldTotal - old.Balance);
+      }
+      if (corruptUpdate === "line") after.Line = [];
+      if (corruptUpdate === "memo") delete after.PrivateNote;
+      if (corruptUpdate === "links") delete after.LinkedTxn;
+      if (corruptUpdate === "version") after.SyncToken = "5";
+      updateRecords = updateRecords.map(r => r.Id === o.body.Id ? after : r);
+      if (corruptUpdate === "missing") updateRecords = [];
+      return { bId: o.bId, ok: true, entity: { ...after, SyncToken: "4" } };
+    });
     requests.set(rid, { payload, results: clone(results) });
     if (loseResponse) { loseResponse = false; throw new Error("Injected lost QuickBooks response"); }
     return results;
@@ -117,7 +134,7 @@ let id: ObjectId;
 beforeEach(async () => {
   for (const col of [J, R, B, C]) { col.docs = []; col.failPostedWrite = 0; col.failInsert = false; }
   updateRecords = []; updatedOps = [];
-  requests.clear(); created = apiCalls = queryCalls = 0; loseResponse = deleteStale = verifyBackups = false;
+  requests.clear(); created = apiCalls = queryCalls = 0; loseResponse = deleteStale = verifyBackups = undoMissing = false; corruptUpdate = "";
   id = new ObjectId();
   await J.insertOne({ _id: id, kind: "import", entity: "transfers", entityLabel: "Transfers", realmId: "company", companyName: "Sample", status: "review", createdAt: new Date(), counts: {} });
   await C.insertOne({ _id: "company" });
@@ -251,4 +268,43 @@ test("paid invoice post and undo never send read-only payment links or change th
   assert.equal((await rollbackChunk(String(id), "Tester")).status, "rolled_back");
   assert.equal(updatedOps[1][0].body.sparse, true);
   assert.equal(updatedOps[1][0].body.LinkedTxn, undefined);
+});
+
+test("incomplete existing invoice is blocked before any accounting API write", async () => {
+  await updateRows();
+  updateRecords[0].Line.push({ Id: "2", DetailType: "SalesItemLineDetail", Amount: 10 });
+  updateRecords[0].TotalAmt = updateRecords[0].Balance = 20;
+  const result = await postChunk(String(id), "Tester");
+  assert.equal(result.counts.failed, 1); assert.equal(apiCalls, 0);
+  assert.match(R.docs[0].error, /line count/);
+});
+
+for (const defect of ["line", "memo", "links", "version", "missing"]) {
+  test("successful API response followed by " + defect + " mismatch stops posting and keeps backup", async () => {
+    await updateRows();
+    updateRecords[0].PrivateNote = "Original memo";
+    if (defect === "links") {
+      updateRecords[0].Balance = 0; updateRecords[0].LinkedTxn = [{TxnId:"99",TxnType:"Payment"}]; R.docs[0].values.amount = "10";
+    }
+    corruptUpdate = defect;
+    await assert.rejects(postChunk(String(id), "Tester"), /verification failed/);
+    assert.equal(apiCalls, 1);
+    assert.equal(R.docs[0].status, "posting");
+    assert(B.docs[0].groups[0].original); assert(B.docs[0].results); assert(!B.docs[0].completed);
+    await assert.rejects(postChunk(String(id), "Tester"), /verification failed/);
+    assert.equal(apiCalls, 1, "a known response must not be sent again");
+  });
+}
+test("old interrupted Modify payload is never replayed", async () => {
+  await updateRows(); loseResponse = true;
+  await assert.rejects(postChunk(String(id), "Tester"), /lost QuickBooks response/);
+  delete B.docs[0].safeUpdateVersion;
+  await assert.rejects(postChunk(String(id), "Tester"), /older modification request/);
+  assert.equal(apiCalls, 1);
+});
+test("Undo of a missing modified record is not marked restored", async () => {
+  await updateRows(); await postChunk(String(id), "Tester"); undoMissing = true;
+  const result = await rollbackChunk(String(id), "Tester");
+  assert.equal(result.status, "partial"); assert.equal(R.docs[0].status, "posted");
+  assert.match(R.docs[0].error, /not found/);
 });

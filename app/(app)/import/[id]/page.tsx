@@ -151,8 +151,8 @@ export default function ImportJob({ params }: { params: Promise<{ id: string }> 
       const j = await reload();
       setRefresh((x) => x + 1);
       if (kind === "post") toast(j.counts.failed ? "info" : "ok", j.counts.failed ? `${plural(j.counts.posted, "row")} posted. ${plural(j.counts.failed, "row")} were refused by QuickBooks; see “Needs fixing”.` : `${plural(j.counts.posted, "row")} posted to ${j.companyName}.`);
-      else toast("ok", `Import undone. ${plural(j.counts.rolledBack, "row")} removed from QuickBooks.`);
-    } catch (e) { toast("error", (e as Error).message + "\nYou can safely try again: rows already done are not repeated."); await reload(); }
+      else toast(j.counts.posted ? "info" : "ok", `Undo: ${plural(j.counts.rolledBack, "row")} ${job.operation === "update" ? "restored" : "removed from QuickBooks"}.${j.counts.posted ? " Some records could not be undone; review errors." : ""}`);
+    } catch (e) { toast("error", (e as Error).message + (job.operation === "update" ? "\nDo not upload a second copy. Review the message before resuming." : "\nYou can safely try again: rows already done are not repeated.")); await reload(); }
     finally { setRun(null); }
   }
 
@@ -225,7 +225,7 @@ export default function ImportJob({ params }: { params: Promise<{ id: string }> 
       </div>
 
       <div className="import-workspace"><ImportSteps step={step} done={finished} /><div className="min-w-0">
-      {job.operation === "update" && <Notice tone="amber">Update existing records in <b>{job.companyName}</b>. Include all transaction lines. Existing IDs are preserved. Paid and partially paid invoices retain their payment links; invoice totals and line counts must stay unchanged. Other linked, taxable and complex records may be blocked. Undo restores the saved original if no one has edited it since.</Notice>}
+      {job.operation === "update" && <Notice tone="amber">Update existing records in <b>{job.companyName}</b>. Include every existing line, with exported QuickBooks Line IDs for ambiguous matches. Missing or additional lines are blocked. Unmapped values are retained; paid invoices must retain their total and payment links. QuickBooks is re-read after posting; if verification fails, stop and contact support.</Notice>}
       {/* step 2: columns */}
       {(st === "mapping" || remap) && initial && (
         <JobMapping operation={job.operation} headers={job.headers} samples={samples} notice={regNotice} initial={withTitle(remap && job.mapping ? { entity: job.entity, mapping: job.mapping, fixed: job.fixed || {}, flipSign: !!job.flipSign, settings: { ...DEFAULT_SETTINGS, ...job.settings } } : initial)}
@@ -358,7 +358,7 @@ function Summary({ c }: { c: Counts }) {
 function ResultBanner({ job }: { job: Job }) {
   const c: Counts = job.counts;
   const st = job.status;
-  if (st === "rolled_back") return <Banner tone="gray" icon={<Undo2 className="size-5" />} title="This import was undone" text={`${plural(c.rolledBack, "row")} were removed from ${job.companyName}.`} />;
+  if (st === "rolled_back") return <Banner tone="gray" icon={<Undo2 className="size-5" />} title="This import was undone" text={`${plural(c.rolledBack, "row")} were ${job.operation === "update" ? "restored in" : "removed from"} ${job.companyName}.`} />;
   if (st === "completed") return <Banner tone="green" icon={<CheckCircle2 className="size-5" />} title={`${plural(c.posted, "row")} posted to ${job.companyName}`} text={`Finished ${when(job.finishedAt)}. Open any posted row in QuickBooks from the Check column.`} />;
   return <Banner tone={st === "failed" ? "red" : "amber"} icon={<AlertTriangle className="size-5" />} title={st === "failed" ? "Nothing was posted" : `${plural(c.posted, "row")} posted, ${plural(c.failed + c.error, "row")} not posted`} text="Fix the rows under “Needs fixing” (click a cell to edit), then post again. Rows already posted are not repeated." />;
 }

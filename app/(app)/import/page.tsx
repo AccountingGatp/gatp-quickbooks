@@ -126,7 +126,7 @@ export default function ImportStart() {
           </select>
         </label>
       </div>
-      {operation === "update" && <p className="mb-5 rounded-md border border-amber-line bg-amber-soft p-3 text-[13px]">Use an exported QuickBooks ID and include all transaction lines. Paid and partially paid invoices may be edited without changing their total or line count. Linked payment allocations and unsupported complex records are protected.</p>}
+      {operation === "update" && <p className="mb-5 rounded-md border border-amber-line bg-amber-soft p-3 text-[13px]">Use the exported QuickBooks ID and include every existing transaction line. Include QuickBooks Line ID for multi-line records with repeated accounts or items. Modify will not add or remove lines. Paid invoices must retain their original total and payment links.</p>}
       <div className="import-workspace">
         <ImportSteps step={1} />
         <div className="min-w-0">

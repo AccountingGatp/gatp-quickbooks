@@ -92,6 +92,7 @@ export function flatten(type: string, records: any[]): Record<string, unknown>[]
       const d = l.AccountBasedExpenseLineDetail || l.ItemBasedExpenseLineDetail || l.SalesItemLineDetail || l.DepositLineDetail || l.JournalEntryLineDetail || {};
       out.push({
         ...head,
+        "QuickBooks Line ID": l.Id,
         "Line Account": ref(d.AccountRef), "Line Product/Service": ref(d.ItemRef), "Line Description": l.Description || "",
         "Line Qty": d.Qty ?? "", "Line Rate": d.UnitPrice ?? "",
         ...(type === "JournalEntry" ? { Debit: d.PostingType === "Debit" ? l.Amount : "", Credit: d.PostingType === "Credit" ? l.Amount : "", "Line Name": ref(d.Entity?.EntityRef) } : { "Line Amount": l.Amount }),

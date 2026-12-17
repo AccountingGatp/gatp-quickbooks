@@ -8,6 +8,7 @@ export type PostBatchDoc = {
   ops: BatchOp[];
   groups: { bId: string; idxs: number[]; original?: Record<string, any> }[];
   results?: BatchResult[];
+  safeUpdateVersion?: number;
   completed: boolean;
   createdAt: Date;
 };

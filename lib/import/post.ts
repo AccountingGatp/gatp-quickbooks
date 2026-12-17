@@ -17,7 +17,7 @@ import { Resolver, norm } from "./resolver";
 import { fillGroup, jobSettings, loadOpenBills, paysBills, recount, refKinds, validateJob } from "./validate";
 import type { CreatedRef, JobDoc, ListKind, RowDoc } from "../types";
 import { loadPaymentLinks } from "./payment-links";
-import { prepareUpdate, restoreUpdate, ID_ONLY_UPDATE } from "./updates";
+import { prepareUpdate, restoreUpdate, ID_ONLY_UPDATE, assertVerifiedUpdate } from "./updates";
 import { loadUpdateTargets, targetsFor } from "./update-targets";
 
 const LOCK_MS = 300_000;
@@ -104,11 +104,27 @@ export type PostProgress = { done: boolean; counts: JobDoc["counts"]; status: st
 /** Replay the exact stored request after interruption, even if row statuses were partly saved. */
 async function finishBatch(intent: PostBatchDoc, job: JobDoc, resolver?: Resolver) {
   const B = await postBatches(), R = await jobRows();
+  const updates = intent.ops.filter(op => op.operation === "update" && job.operation === "update");
+  if (job.operation === "update" && (updates.length !== intent.ops.length || updates.some(op => !intent.groups.some(g => g.bId === op.bId && String(g.original?.Id) === String(op.body.Id))))) throw new Error("Modification request is missing a matching original backup or contains an unexpected operation. Automatic posting is blocked.");
+  if (updates.length && intent.safeUpdateVersion !== 1) throw new Error("An older modification request may contain an unsafe replacement payload. Do not resume or retry it. Contact support to review the stored backup and QuickBooks record.");
   let results = intent.results;
   if (!results) {
     results = await batch(intent.realmId, intent.ops, intent._id);
     assertCompleteResults(intent.ops, results);
     await B.updateOne({ _id: intent._id }, { $set: { results } });
+  }
+  assertCompleteResults(intent.ops, results);
+  // Read back every successful modified transaction before reporting any as posted.
+  for (const type of new Set(updates.map(op => op.entity))) {
+    const successful = updates.filter(op => op.entity === type && results!.some(r => r.bId === op.bId && r.ok));
+    if (!successful.length) continue;
+    const read = await query(intent.realmId, `select * from ${type} where Id IN (${successful.map(op => "'" + escapeQ(String(op.body.Id)) + "'").join(",")}) maxresults 1000`);
+    for (const op of successful) {
+      const group = intent.groups.find(g => g.bId === op.bId)!;
+      const response = results.find(r => r.bId === op.bId)!;
+      const actual = (read[type] || []).find((r: any) => String(r.Id) === String(op.body.Id));
+      assertVerifiedUpdate(type, group.original, op.body, response.entity, actual);
+    }
   }
   for (const res of results) {
     const op = intent.ops.find((x) => x.bId === res.bId)!;
@@ -203,7 +219,7 @@ export async function postChunk(jobId: string, user: string, budgetMs = 40_000):
           const built = def.build(fillGroup(def, rows.map((x) => x.values)), ctx);
           if (job.operation === "update") {
             if (ID_ONLY_UPDATE.has(built.entity) && !rows[0].values.qboId) throw new Error("This transaction type requires an exported QuickBooks ID.");
-            const u = prepareUpdate(built, targetsFor(targets, rows[0].values), rows[0].target, rows[0].values.syncToken);
+            const u = prepareUpdate(built, targetsFor(targets, rows[0].values), rows[0].target, rows[0].values.syncToken, rows.map(r => r.values.lineId || ""));
             if (!rows[0].target) throw new Error("Check and review the update target before posting.");
             if (usedTargets.has(u.target.id)) throw new Error("The same QuickBooks record is targeted more than once in this file.");
             usedTargets.add(u.target.id);
@@ -218,7 +234,7 @@ export async function postChunk(jobId: string, user: string, budgetMs = 40_000):
         }
       }
       if (ops.length) {
-        const intent: PostBatchDoc = { _id: randomUUID(), jobId, realmId: job.realmId, ops, groups, completed: false, createdAt: new Date() };
+        const intent: PostBatchDoc = { _id: randomUUID(), jobId, realmId: job.realmId, ops, groups, completed: false, createdAt: new Date(), ...(job.operation === "update" ? { safeUpdateVersion: 1 } : {}) };
         await B.insertOne(intent);
         await Rw.updateMany({ jobId, idx: { $in: groups.flatMap((g) => g.idxs) } }, { $set: { status: "posting", requestId: intent._id } });
         await renewLocks(job, companyLock);
@@ -275,7 +291,7 @@ export async function rollbackChunk(jobId: string, user: string, budgetMs = 40_0
       const res = await run(part);
       // A changed SyncToken means someone edited the record. Preserve their work.
       const bulk = part.map((x, j) => {
-        const ok = res[j].ok || /not found|deleted/i.test(res[j].error || "");
+        const ok = res[j].ok || !x.original && job.operation !== "update" && /not found|deleted/i.test(res[j].error || "");
         if (!ok) problems.push(`${x.type} ${x.id}: ${res[j].error}`);
         return { updateMany: { filter: { jobId, idx: { $in: x.idxs } }, update: ok ? { $set: { status: "rolled_back" as const } } : { $set: { error: `Undo failed: ${res[j].error}` } } } };
       });
@@ -289,7 +305,7 @@ export async function rollbackChunk(jobId: string, user: string, budgetMs = 40_0
     const counts = await recount(jobId);
     const stillPosted = counts.posted;
     if (done) {
-      await logActivity({ user, realmId: job.realmId, companyName: job.companyName, action: "Undid import", detail: `${job.entityLabel}, ${counts.rolledBack} rows removed from QuickBooks${stillPosted ? `, ${stillPosted} could not be removed` : ""}`, jobId });
+      await logActivity({ user, realmId: job.realmId, companyName: job.companyName, action: "Undid import", detail: `${job.entityLabel}, ${counts.rolledBack} rows ${job.operation === "update" ? "restored in" : "removed from"} QuickBooks${stillPosted ? `, ${stillPosted} could not be undone` : ""}`, jobId });
     }
     await J.updateOne({ _id: id }, { $set: { counts, updatedAt: new Date(), ...(done ? { status: stillPosted ? "partial" : "rolled_back", finishedAt: new Date() } : {}) } });
     return { done, counts, status: done ? (stillPosted ? "partial" : "rolled_back") : "posting", message: problems.slice(0, 5).join("\n") || undefined };

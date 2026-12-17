@@ -904,6 +904,8 @@ for (const def of ENTITIES) {
   if (UPDATE_TYPES[def.key]) {
     if (!def.fields.some(f => f.key === "qboId")) def.fields.push(T("qboId", "QuickBooks ID", ["Id", "QB ID", "Txn ID", "Transaction ID"]));
     if (!def.fields.some(f => f.key === "syncToken")) def.fields.push(T("syncToken", "SyncToken", ["Sync Token"]));
+    if (!["transfers", "card-payments", "receive-payments", "bill-payments"].includes(def.key))
+      def.fields.push(L(T("lineId", "QuickBooks Line ID", ["Line ID", "Line Id", "Txn Line ID"], { help: "Use the exported line ID to identify every existing line in a multi-line transaction." })));
     const id = def.fields.find(f => f.key === "qboId")!;
     id.aliases = [...new Set([...(id.aliases || []), "Id"])];
     const doc = def.fields.find(f => f.key === "docNumber");

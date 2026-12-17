@@ -51,8 +51,8 @@ const built = { entity: "Invoice", label: "Invoice", body: { DocNumber: "I-10", 
 
 test("bulk update preserves IDs and unmapped headers and saves a full original", () => {
   const u = prepareUpdate(built, [original]);
-  assert.equal(u.body.Id, "45"); assert.equal(u.body.SyncToken, "3"); assert.equal(u.body.sparse, false);
-  assert.equal(u.body.DueDate, original.DueDate); assert.equal(u.body.PrivateNote, "Keep this");
+  assert.equal(u.body.Id, "45"); assert.equal(u.body.SyncToken, "3"); assert.equal(u.body.sparse, true);
+  assert.equal(u.body.DueDate, undefined); assert.equal(u.body.PrivateNote, undefined); assert.equal(u.body.Line[0].Id, "1");
   assert.equal(u.body.Line[0].Amount, 120); assert.equal(u.before.Line[0].Amount, 100);
   assert.equal(u.body.TotalAmt, undefined);
   assert.equal(restoreUpdate(u.before, "45", "4").Line[0].Amount, 100);
@@ -122,7 +122,7 @@ test("all enabled modification types expose identity and version mapping", () =>
   }
 });
 test("expense/check/card credit cannot be confused; bill and journal lines update safely", () => {
-  const l = { DetailType: "AccountBasedExpenseLineDetail", Amount: 80 };
+  const l = { Id: "1", DetailType: "AccountBasedExpenseLineDetail", Amount: 80 };
   const purchase = { Id: "9", SyncToken: "1", AccountRef: { value: "1" }, EntityRef: { value: "V", type: "Vendor" }, PaymentType: "Check", Line: [l] };
   const b = { entity: "Purchase", label: "Check", body: { PaymentType: "Check", AccountRef: purchase.AccountRef, EntityRef: purchase.EntityRef, Line: [{ ...l, Amount: 90 }] } };
   assert.equal(prepareUpdate(b, [purchase]).body.Line[0].Amount, 90);
@@ -132,7 +132,7 @@ test("expense/check/card credit cannot be confused; bill and journal lines updat
   const bb = { entity: "Bill", label: "Bill", body: { VendorRef: bill.VendorRef, Line: [l] } };
   assert.equal(prepareUpdate(bb, [bill]).body.Id, "11");
   assert.throws(() => prepareUpdate(bb, [{ ...bill, Balance: 40 }]), /blocked/);
-  const lines = [{ DetailType: "JournalEntryLineDetail", Amount: 20, JournalEntryLineDetail: { PostingType: "Debit" } }, { DetailType: "JournalEntryLineDetail", Amount: 20, JournalEntryLineDetail: { PostingType: "Credit" } }];
+  const lines = [{ Id: "1", DetailType: "JournalEntryLineDetail", Amount: 20, JournalEntryLineDetail: { PostingType: "Debit" } }, { Id: "2", DetailType: "JournalEntryLineDetail", Amount: 20, JournalEntryLineDetail: { PostingType: "Credit" } }];
   assert.equal(prepareUpdate({ entity: "JournalEntry", label: "JE", body: { Line: lines } }, [{ Id: "13", SyncToken: "1", Line: lines }]).body.Line.length, 2);
 });
 test("payment updates preserve allocations and reject edited totals or links", () => {
@@ -146,4 +146,37 @@ test("payment updates preserve allocations and reject edited totals or links", (
     assert.deepEqual(restoreUpdate(before, "9", "3", type).Line, type === "Payment" ? undefined : before.Line);
     assert.throws(() => prepareUpdate({ ...b, body: { ...b.body, TotalAmt: 41 } }, [before]), /allocations/);
   }
+});
+
+test("regression: bill with omitted original line cannot be modified", () => {
+  const body = { VendorRef:{value:"V"}, Line:[{DetailType:"AccountBasedExpenseLineDetail",Amount:100,AccountBasedExpenseLineDetail:{AccountRef:{value:"E"}}}] };
+  const before = { ...body,Id:"123",SyncToken:"1",TotalAmt:200,Balance:200,
+    Line:[{...body.Line[0],Id:"1"},{...body.Line[0],Id:"2"}] };
+  assert.throws(() => prepareUpdate({entity:"Bill",label:"Bill",body},[before]), /line count/);
+});
+test("regression: all existing line details and nested address fields survive sparse Modify", () => {
+  const l = {Id:"1",DetailType:"SalesItemLineDetail",Amount:100,Description:"Original",SalesItemLineDetail:{ItemRef:{value:"P"},Qty:2,UnitPrice:50,ClassRef:{value:"C"},ServiceDate:"2026-11-01",TaxCodeRef:{value:"NON"}}};
+  const before = {...original, Line:[l], BillAddr:{Line1:"Old",City:"Boston",PostalCode:"12345"}};
+  const body = {...built.body, BillAddr:{Line1:"New"}, Line:[{DetailType:l.DetailType,Amount:100,SalesItemLineDetail:{ItemRef:{value:"P"}}}]};
+  const u = prepareUpdate({...built,body},[before]);
+  assert.equal(u.body.sparse,true); assert.deepEqual(u.body.BillAddr,{Line1:"New",City:"Boston",PostalCode:"12345"});
+  assert.deepEqual(u.body.Line,[l]); assert.deepEqual(before.Line,[l]);
+});
+test("multi-line records match by exported IDs, reject ambiguous, repeated and wrong IDs", () => {
+  const line = original.Line[0], second = {...line, Id:"2",Description:"Second",SalesItemLineDetail:{...line.SalesItemLineDetail,ClassRef:{value:"C2"}}};
+  const before = {...original,TotalAmt:200,Balance:200,Line:[line,second]};
+  const b = {...built,body:{...built.body,Line:[{...built.body.Line[0],Amount:100,Description:"Change second"},{...built.body.Line[0],Amount:100,Description:"Change first"}]}};
+  assert.throws(()=>prepareUpdate(b,[before]),/ambiguous line/);
+  assert.throws(()=>prepareUpdate(b,[before],undefined,undefined,["1","1"]),/repeated line/);
+  assert.throws(()=>prepareUpdate(b,[before],undefined,undefined,["2","999"]),/ambiguous line/);
+  assert.throws(()=>prepareUpdate(b,[before],undefined,undefined,["2",""]),/every transaction line/);
+  const u=prepareUpdate(b,[before],undefined,undefined,["2","1"]);
+  assert.deepEqual(u.body.Line.map((l:any)=>[l.Id,l.Description]),[["1","Change first"],["2","Change second"]]);
+  assert.equal(u.body.Line[1].SalesItemLineDetail.ClassRef.value,"C2");
+});
+
+test("Modify cannot silently zero an existing line or send conflicting quantity and rate", () => {
+  assert.throws(()=>prepareUpdate({...built,body:{...built.body,Line:[{...built.body.Line[0],Amount:0}]}},[original]),/cleared to zero/);
+  const before = {...original,Line:[{...original.Line[0],SalesItemLineDetail:{ItemRef:{value:"P"},Qty:2,UnitPrice:50}}]};
+  assert.throws(()=>prepareUpdate(built,[before]),/quantity, rate and amount/);
 });

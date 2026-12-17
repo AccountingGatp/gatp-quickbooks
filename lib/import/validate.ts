@@ -198,7 +198,7 @@ export async function validateJob(jobId: string, only?: Set<string>, alreadyLock
     if (only && !only.has(g)) continue;
     const live = items.filter((p) => !p.keep && p.row.status !== "skipped");
     if (!live.length) continue;
-    if (settings.skipZero && !live.some((p) => p.issues.some((i) => i.level === "error")) && isZeroTransaction(def, live.map((p) => p.values))) {
+    if (job.operation !== "update" && settings.skipZero && !live.some((p) => p.issues.some((i) => i.level === "error")) && isZeroTransaction(def, live.map((p) => p.values))) {
       for (const p of live) { (p as any).autoSkip = true; (p as any).autoSkipZero = true; p.issues.push({ level: "warning", msg: "Skipped: zero amount (Import Settings)." }); }
       continue;
     }
@@ -293,7 +293,7 @@ export async function validateJob(jobId: string, only?: Set<string>, alreadyLock
       if (job.operation === "update") {
         if (ID_ONLY_UPDATE.has(b.entity) && !vals[0].qboId) throw new Error("This transaction type requires an exported QuickBooks ID.");
         if (!vals[0].qboId && !vals[0].docNumber) throw new Error("Update existing needs a QuickBooks ID or unique document number.");
-        const u = prepareUpdate(b, targetsFor(targets, vals[0]), live[0].row.target, vals[0].syncToken);
+        const u = prepareUpdate(b, targetsFor(targets, vals[0]), live[0].row.target, vals[0].syncToken, vals.map(v => v.lineId || ""));
         if (usedTargets.has(u.target.id)) throw new Error("This file targets the same existing record more than once. Keep all its lines together with the same document number and customer.");
         usedTargets.add(u.target.id);
         for (const p of live) p.row.target = u.target;

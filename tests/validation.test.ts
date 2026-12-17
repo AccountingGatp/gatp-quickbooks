@@ -54,7 +54,7 @@ test("a bad line blocks its complete invoice and excludes its new names from con
 
 test("validation freezes the reviewed update version and blocks a newer QuickBooks edit", async () => {
   job.operation = "update";
-  records = [{ Id: "45", SyncToken: "3", DocNumber: "I-1", CustomerRef: { value: "C" }, TotalAmt: 10, Balance: 10, Line: [{ DetailType: "SalesItemLineDetail", Amount: 10 }] }];
+  records = [{ Id: "45", SyncToken: "3", DocNumber: "I-1", CustomerRef: { value: "C" }, TotalAmt: 10, Balance: 10, Line: [{ Id: "1", DetailType: "SalesItemLineDetail", Amount: 10 }] }];
   add({ docNumber: "I-1", customer: "Customer", date: "2026-11-01", item: "Service", amount: "20" });
   assert.equal((await validateJob(String(job._id))).counts.ready, 1);
   assert.equal(rows[0].target.syncToken, "3");
@@ -125,6 +125,7 @@ test("Modify refuses individual-line replacement before changing existing record
   await assert.rejects(validateJob(String(job._id)), /Modify requires complete transactions/);
 });
 
+const { prepareUpdate, assertVerifiedUpdate } = require("../lib/import/updates") as typeof import("../lib/import/updates");
 const { catalogForOperation, entityDef } = require("../lib/import/entities") as typeof import("../lib/import/entities");
 const { Resolver } = require("../lib/import/resolver") as typeof import("../lib/import/resolver");
 const { PUT } = require("../app/api/jobs/[id]/mapping/route") as typeof import("../app/api/jobs/[id]/mapping/route");
@@ -157,6 +158,7 @@ for (const def of catalogForOperation("update")) {
       ["Bill|b1", [{id:"80", party:"V"}]], ["Invoice|i1", [{id:"81", party:"C"}]]
     ]) };
     const original = entityDef(def.key).build(input, ctx);
+    if (original.body.Line) original.body.Line = original.body.Line.map((l: any, i: number) => ({ ...l, Id: String(i+1) }));
     records = [{ ...original.body, Id: "777", SyncToken: "2", TotalAmt: 100, Balance: 100, RemainingCredit: 100 }];
     const mapping = mappingForType(def, sheet.headers);
     const res: any = await PUT(new Request("http://localhost/api/jobs/test/mapping", {
@@ -166,5 +168,13 @@ for (const def of catalogForOperation("update")) {
     assert.equal(res.counts.error, 0);
     assert(rows.every(row => row.target?.id === "777" && row.target?.syncToken === "2"));
     assert.equal(job.status, "review");
+    // Run the same preservation/readback contract used by posting against each builder's realistic existing lines.
+    const before = { ...records[0], PrivateNote: "Original memo" };
+    if (before.Line) before.Line = before.Line.map((l: any) => ({...l, Description:"Original description"}));
+    const built = entityDef(def.key).build(input, ctx);
+    const u = prepareUpdate(built, [before], rows[0].target, "2", input.map(() => ""));
+    const actual = {...before, ...u.body, SyncToken:"3"};
+    assertVerifiedUpdate(built.entity,before,u.body,{Id:"777",SyncToken:"3"},actual);
+    assert.throws(() => assertVerifiedUpdate(built.entity,before,u.body,{Id:"777",SyncToken:"3"},{...actual,PrivateNote:"Unexpected data loss"}),/verification failed/);
   });
 }
